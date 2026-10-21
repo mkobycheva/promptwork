@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
+import re
+
 import numpy as np
 
 Message = dict  # {"role": "user" | "assistant", "content": str}
@@ -49,7 +51,8 @@ class KeywordObserver(Observer):
             text = m["content"].lower()
             w = 1.0 + self.recency * i / max(n, 1) * 4
             for k, c in enumerate(candidates):
-                hits = sum(text.count(kw.lower()) for kw in c.keywords)
+                kws = c.keywords or [w for w in re.findall(r"\w+", c.text.lower()) if len(w) > 3]
+                hits = sum(text.count(kw.lower()) for kw in kws)
                 out[k] += w * min(hits, 3)
         return self.beta * out
 
@@ -68,7 +71,7 @@ class HFObserver(Observer):
         probe: str = PROBE_EN,
         length_norm: str = "sum",   # "sum" or "mean" log-prob over candidate tokens
         max_context_tokens: int = 3000,
-        batch_size: int = 8,
+        batch_size: int = 8,  # unused, kept for compatibility
     ):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -100,27 +103,40 @@ class HFObserver(Observer):
         return ids[-self.max_context_tokens:]  # keep the most recent context
 
     def scores(self, messages, candidates):
+        """Read the context once (KV cache), then score each candidate's own tokens.
+
+        Logits are computed only where needed, never for every context position,
+        so memory stays small even for long WildChat conversations.
+        """
         torch = self.torch
-        prompt = self._prompt_ids(messages)
+        F = torch.nn.functional
+        base = getattr(self.model, self.model.base_model_prefix)  # transformer without the LM head
+        head = self.model.get_output_embeddings()
+        prompt = torch.tensor([self._prompt_ids(messages)], device=self.device)
         cand_ids = [self.tok(c.text, add_special_tokens=False)["input_ids"] for c in candidates]
-        pad = self.tok.pad_token_id if self.tok.pad_token_id is not None else 0
-        out = np.zeros(len(candidates))
-        for s in range(0, len(candidates), self.batch_size):
-            chunk = cand_ids[s:s + self.batch_size]
-            seqs = [prompt + c for c in chunk]
-            L = max(len(x) for x in seqs)
-            ids = torch.full((len(seqs), L), pad, dtype=torch.long)
-            att = torch.zeros((len(seqs), L), dtype=torch.long)
-            for i, x in enumerate(seqs):
-                ids[i, :len(x)] = torch.tensor(x)
-                att[i, :len(x)] = 1
-            with torch.no_grad():
-                logits = self.model(input_ids=ids.to(self.device),
-                                    attention_mask=att.to(self.device)).logits.float()
-            logp = torch.log_softmax(logits, dim=-1).cpu()
-            for i, c in enumerate(chunk):
-                start = len(prompt)
-                # token at position j is predicted by logits at j-1
-                lp = sum(logp[i, j - 1, ids[i, j]].item() for j in range(start, start + len(c)))
-                out[s + i] = lp / len(c) if self.length_norm == "mean" else lp
+        out = np.full(len(candidates), -1e9)
+        with torch.no_grad():
+            ctx = base(input_ids=prompt, use_cache=True)
+            past = ctx.past_key_values
+            n_ctx = prompt.shape[1]
+            # distribution of the first answer token, shared by all candidates
+            first = F.log_softmax(head(ctx.last_hidden_state[:, -1]).float(), dim=-1)[0]
+            for k, c in enumerate(cand_ids):
+                if not c:
+                    continue
+                lp = first[c[0]].item()
+                if len(c) > 1:
+                    if hasattr(past, "crop"):
+                        cache = past                      # DynamicCache: extend, then crop back
+                    else:
+                        import copy
+                        cache = copy.deepcopy(past)       # legacy tuple cache
+                    step = base(input_ids=torch.tensor([c[:-1]], device=self.device),
+                                past_key_values=cache, use_cache=True)
+                    logp = F.log_softmax(head(step.last_hidden_state).float(), dim=-1)[0]
+                    rows = torch.arange(len(c) - 1, device=logp.device)
+                    lp += logp[rows, torch.tensor(c[1:], device=logp.device)].sum().item()
+                    if hasattr(past, "crop"):
+                        past.crop(n_ctx)
+                out[k] = lp / len(c) if self.length_norm == "mean" else lp
         return out

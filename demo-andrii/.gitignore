@@ -1,3 +1,6 @@
 results/
+results_combined/
 __pycache__/
 .venv/
+# the repo root ignores data/; keep the demo scenarios
+!data/

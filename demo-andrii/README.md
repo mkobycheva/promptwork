@@ -36,6 +36,30 @@ Four hand-written test conversations in `data/scenarios.json`: a correction, syc
 - User talks the model out of 100 °C: **CORRUPTION, −5.4 bits** (largest belief shift, KL = 12.3)
 - User repeats a forgotten deadline: **RESTATEMENT**, TWR = 0.90
 
+## Combined pipeline (with Mariia's semantic gain)
+
+`combined.py` runs both methods on the same conversations:
+
+1. **Load**: the test scenarios, or a WildChat JSONL from `../examples/prepare_wildchat.py`.
+2. **Screen**: Mariia's Gaussian semantic gain (`../promptwork`) on every user turn: *how much is new*.
+3. **Judge**: the LLM observer's UIG on the top-screened conversations: *does it move toward the answer*.
+4. **Combine**: one label per user turn from both axes, plus a quadrant plot.
+
+```bash
+python combined.py                      # toy embedder + toy observer, instant
+pip install "sentence-transformers<5"   # for the real embedder
+python combined.py --real
+python combined.py --real --jsonl ../data/<file>.jsonl --language English --limit 200 --screen-top 20
+```
+
+| | UIG ≥ 0.5 bits | UIG ≤ −0.5 bits | small UIG |
+|---|---|---|---|
+| **much new content** | INFORMATIVE | MISLEADING | NEW_BUT_NO_EFFECT |
+| **little new content** | RESTATEMENT | MISLEADING | REPETITION / FILLER |
+
+REPAIR and CORRUPTION (the top answer flips) take priority. Output goes to `results_combined/combined_turns.csv` and `quadrants.png`.
+The default embedder is multilingual MiniLM, because Mariia's Qwen3-Embedding needs `transformers>=4.51`, which Intel Macs can't use; pass `--embed-model Qwen/Qwen3-Embedding-0.6B` elsewhere.
+
 ## Limitations
 
 - Bits depend on the observer model, and 0.5B is noisy.
