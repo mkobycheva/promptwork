@@ -48,7 +48,7 @@ eligible language pool with a fixed seed, computes sem_bits for all sampled user
 turns, and judges all/random/top conversations. Full hashes, model revisions,
 IG settings, thresholds, scores and provenance are stored in a new run directory.
 
-See [the pilot guide](../docs/COMBINED_PILOT.md) for local/Colab instructions and
+See [the pilot guide](../docs/COMBINED_PILOT.md) for local instructions and
 [the fixed config](../configs/combined_pilot.json). HFObserver in `pwmeter/` now owns portable negative-count cache restoration.
 Orchestration and target lookup remain in `combined_support.py`; the duplicate
 observer wrapper and its raw-score/truncation statistics have been removed.

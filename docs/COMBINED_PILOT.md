@@ -5,7 +5,8 @@
 ## Status and scope
 
 The files prepare the experiment; they do not establish metric validity.
-No real observer run or Colab GPU run was performed during implementation.
+Neural results require a separate, explicitly launched local run and review.
+The obsolete Colab notebook and bundle exporter have been removed.
 The older Gaussian-only WildChat run is preserved under
 `results/20261010T135528933625Z/`: 10 English conversations, seven IG configs,
 Qwen3-Embedding. The new combined pilot is a separate experiment.
@@ -90,46 +91,6 @@ Without config/JSONL, `python demo-andrii/combined.py` runs all four scenarios.
 Scenario mode ignores observer selection; normalization mode remains explicitly
 `mean` when real models are used. No pretrained model is loaded by a toy run.
 
-## Google Colab
-
-Yes, GPU can accelerate both neural models. Gaussian matrix updates remain on
-CPU in NumPy. The initial precision is float32 to reduce numerical differences
-and make the observer scoring check stricter; GPU memory/time must be measured
-by the smoke test, not assumed. The 0.5B observer is a pilot baseline, not a
-validated judge.
-
-Colab GPU availability and runtime lifetime are not guaranteed. See the
-[official Colab FAQ](https://research.google.com/colaboratory/faq.html).
-A new VM has no access to your Mac's model cache. It downloads the two pinned
-models once per VM unless you explicitly preserve the cache. Scoring afterwards
-is local-only. There is no second dataset download.
-
-1. On your computer, create a source/data bundle:
-
-   ```sh
-   .venv/bin/python examples/export_combined_bundle.py
-   ```
-
-   The new ZIP is `results/combined_colab_bundle.zip`. It contains current source,
-   tests, config, the existing JSONL and preparation manifest, with checksums;
-   no weights, environments, Git metadata, or historical results. Existing ZIPs
-   are not overwritten: rename the old ZIP or use `--out` for a new one.
-
-2. Upload [notebooks/combined_colab.ipynb](../notebooks/combined_colab.ipynb)
-   through Colab's File → Upload notebook.
-3. Select Runtime → Change runtime type → GPU, then run cells in order.
-4. Upload the bundle when prompted. You do not need to commit or push local code.
-5. Install dependencies, run offline tests, download pinned models, and run the
-   smoke test before the 10-dialogue pilot.
-6. Download the result ZIP before the VM disappears. The notebook includes a
-   download cell. Save partial results too if a run fails or is interrupted.
-
-The bundle includes dataset text: upload only to your own session, avoid public
-notebook outputs, and do not commit raw data/results. The notebook does not
-mount Drive or send data to any other external application. If pip asks for a
-runtime restart, restart before model loading and restore the Python path/cwd
-variables as described in the notebook.
-
 ## Preflight and outputs
 
 Before semantic scoring, the runner verifies the source input checksum against
@@ -172,8 +133,8 @@ candidates still contain source text.
 The manifest records status, input/preparation checksums, source-file checksums,
 Git commit/dirty flag where available, versions, device/dtype, model revisions,
 IGConfig, exact threshold, probe/chat-template hash, preflight, selected/judged/
-completed hashes, embedding norm/truncation statistics and artifact checksums. The bundle's
-source checksum list preserves provenance even without a `.git` directory.
+completed hashes, embedding norm/truncation statistics and artifact checksums.
+Source checksums preserve provenance even without a `.git` directory.
 Versions are recorded rather than fully locked; numeric outputs can differ
 across hardware/library versions. Model revisions and dialogue selection are fixed.
 

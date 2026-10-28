@@ -1,4 +1,4 @@
-# One combined environment; keep Colab's installed CUDA-enabled torch.
+# Optional local neural environment for combined scoring.
 # Model commits are pinned in configs/combined_pilot.json; runtime versions are recorded.
 numpy>=1.24
 pandas>=2
