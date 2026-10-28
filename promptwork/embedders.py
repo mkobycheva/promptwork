@@ -49,5 +49,5 @@ class SentenceTransformerEmbedder:                                          #rea
         if not texts:                                                       #for empty string - zero matrix w right dims
             return np.empty((0, self.model.get_sentence_embedding_dimension()), dtype=np.float64)
         return np.asarray(self.model.encode(texts, batch_size=self.batch_size,  #model.encode - model run
-                          convert_to_numpy=True, normalize_embeddings=False,    #to_numpy - storing results, do not normalize
+                          convert_to_numpy=True, normalize_embeddings=True,     #NumPy output with L2-normalized vectors
                           show_progress_bar=False), dtype=np.float64)           #no progress bar logs

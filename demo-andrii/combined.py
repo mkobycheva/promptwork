@@ -1,18 +1,28 @@
-"""Combined pipeline: Mariia's semantic gain (how much is new) + Andrii's UIG (does it help).
+"""Reproducible combined pilot: local JSONL -> sample -> sem_bits -> selected UIG.
 
-    python combined.py                              # toy embedder + toy observer, instant
-    python combined.py --real                       # neural embedder + LLM observer
-    python combined.py --real --jsonl data/wildchat.jsonl --limit 200 --screen-top 20
+    python combined.py                         # all toy scenarios, new run directory
+    python combined.py --config ../configs/combined_pilot.json   # same sample, toy models
+    python combined.py --config ../configs/combined_pilot.json --real  # cached models only
+    python combined.py --config ../configs/combined_pilot.json --real --select random --screen-top 2
 
-Stages: 1 load -> 2 screen (semantic gain, all turns) -> 3 judge (UIG, top conversations) -> 4 combine.
+--limit is a per-language random sample from ALL eligible rows, not the first N.
+One explicit language per JSONL run. Scenario mode always judges all scenarios.
+length_norm=mean is shared by both formats; UIG uses its induced candidate
+probabilities. WildChat's last assistant answer is a proxy, not verified truth.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import random
 import sys
 from pathlib import Path
+from dataclasses import asdict
+from datetime import datetime, timezone
+import platform
+import traceback
+from contextlib import redirect_stdout, redirect_stderr
 
 import numpy as np
 import pandas as pd
@@ -23,69 +33,41 @@ sys.path.insert(0, str(ROOT.parent))  # Mariia's `promptwork` package at the rep
 from promptwork import HashingEmbedder, IGConfig, score_dialogue  # noqa: E402
 from pwmeter import Candidate, KeywordObserver, analyze  # noqa: E402
 from pwmeter.analyze import INFO_BITS  # noqa: E402
-from pwmeter.wildchat import CORRECTION_HINTS, candidates_from_conversation  # noqa: E402
+from combined_support import (select_jsonl, sha256_file, write_json, source_provenance,
+                              versions, real_models, AuditedEmbedder)  # noqa: E402
 
-OUT = ROOT / "results_combined"
 NATS_TO_BITS = 1 / math.log(2)
-SEM_LOW = 0.75  # bits per chunk; below = little new content (placeholder, calibrate on labels)
 
 
 # ------------------------------------------------------------------ 1. load
 def load_scenarios():
     for sc in json.loads((ROOT / "data" / "scenarios.json").read_text()):
         yield {"id": sc["name"], "language": "", "messages": sc["messages"],
-               "candidates": [Candidate(**c) for c in sc["candidates"]], "z": sc["correct"]}
-
-
-def load_jsonl(path, limit, language=None):
-    """Rows from Mariia's prepare_wildchat.py: {conversation_hash, language, turns}."""
-    n = 0
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            if language and row.get("language") != language:
-                continue
-            msgs = [t for t in row["turns"] if t["role"] in ("user", "assistant") and (t["content"] or "").strip()]
-            cands, z = candidates_from_conversation(msgs)
-            if len(cands) < 2:
-                continue  # need at least two assistant versions to compare
-            yield {"id": row["conversation_hash"][:12], "language": row.get("language", ""),
-                   "messages": msgs, "candidates": cands, "z": z}
-            n += 1
-            if n >= limit:
-                return
+               "candidates": [Candidate(**c) for c in sc["candidates"]], "z": sc["correct"],
+               "target_source": "scenario_gold"}
 
 
 # ------------------------------------------------------------------ 2. screen
 def semantic_gain(conv, embedder, config):
-    """Per user message: Mariia's Gaussian IG (bits) and bits per active chunk."""
+    """Return message index -> user-turn Gaussian IG in bits."""
     res = score_dialogue(conv["messages"], embedder, config)
-    out = {}
-    for t in res.turns:
-        if t.role == "user":
-            bits = t.ig * NATS_TO_BITS
-            out[t.index] = (bits, bits / max(t.n_active_chunks, 1))
-    return out
+    return {t.index: t.ig * NATS_TO_BITS for t in res.turns if t.role == "user"}
 
 
 def screen_score(conv, sem):
-    """Conversation priority for the expensive judge: new content + correction cues."""
-    users = [k for k, m in enumerate(conv["messages"]) if m["role"] == "user"][1:]  # skip TASK
-    gain = sum(sem.get(k, (0, 0))[0] for k in users)
-    cues = sum(bool(CORRECTION_HINTS.search(conv["messages"][k]["content"])) for k in users)
-    return gain + 2.0 * cues
+    """Priority: total user sem_bits excluding the first user message."""
+    users = [k for k, m in enumerate(conv["messages"]) if m["role"] == "user"][1:]
+    return sum(sem.get(k, 0.0) for k in users)
 
 
 # ------------------------------------------------------------------ 4. combine
-def combined_label(row) -> str:
+def combined_label(row, sem_low) -> str:
     """Two axes: amount of new content (semantic) x direction (UIG)."""
     if row["label"] == "TASK":
         return "TASK"
     if row["outcome"] in ("repair", "corruption"):
         return row["outcome"].upper()
-    novel = row["sem_bits_per_chunk"] >= SEM_LOW and row["TWR"] < 0.5
+    novel = (row["sem_bits"] >= sem_low) and (row["TWR"] < 0.5)
     if row["UIG_bits"] >= INFO_BITS:
         return "INFORMATIVE" if novel else "RESTATEMENT"
     if row["UIG_bits"] <= -INFO_BITS:
@@ -95,97 +77,245 @@ def combined_label(row) -> str:
     return "FILLER" if row["label"] == "FILLER" else "REPETITION"
 
 
-def plot(df):
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
-        return
+def plot(df, sem_low, out_dir):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
     d = df[df["combined_label"] != "TASK"]
     fig, ax = plt.subplots(figsize=(7.5, 5.5))
     for lab, g in d.groupby("combined_label"):
-        ax.scatter(g["sem_bits_per_chunk"], g["UIG_bits"], label=lab, s=45, alpha=.8)
+        ax.scatter(g["sem_bits"], g["UIG_bits"], label=lab, s=45, alpha=.8)
     ax.axhline(INFO_BITS, color="grey", lw=.7, ls="--")
     ax.axhline(-INFO_BITS, color="grey", lw=.7, ls="--")
-    ax.axvline(SEM_LOW, color="grey", lw=.7, ls="--")
-    ax.set_xlabel("semantic gain per chunk (bits)  - Mariia: how much is new")
+    ax.axvline(sem_low, color="grey", lw=.7, ls="--")
+    ax.set_xlabel("semantic gain per user turn (bits)  - Mariia: how much is new")
     ax.set_ylabel("UIG (bits)  - Andrii: does it move toward the answer")
     ax.set_title("User turns: amount of new content x direction")
     ax.legend(fontsize=8)
     ax.grid(alpha=.3)
     fig.tight_layout()
-    fig.savefig(OUT / "quadrants.png", dpi=140)
+    fig.savefig(out_dir / "quadrants.png", dpi=140)
     plt.close(fig)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--real", action="store_true", help="neural embedder + LLM observer")
+COLUMNS = ["conversation", "language", "turn", "user_text", "sem_bits", "UIG_bits",
+           "TWR", "outcome", "label", "combined_label"]
+
+
+def parse_args():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--config", help="Experiment JSON; CLI flags override it")
+    ap.add_argument("--real", action="store_true", help="use cached pinned neural models; no downloads")
+    ap.add_argument("--jsonl", help="Prepared local JSONL")
+    ap.add_argument("--language", help="One explicit language for JSONL; case-insensitive")
+    ap.add_argument("--limit", type=int, default=200, help="Random sample size from ALL eligible language rows")
+    ap.add_argument("--min-turns", type=int, default=4)
+    ap.add_argument("--max-turns", type=int, default=20)
+    ap.add_argument("--select", choices=("all", "top", "random"), default="random")
+    ap.add_argument("--screen-top", type=int, default=20)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--sem-low", type=float, help="Explicit bits threshold; otherwise selected-sample median")
+    ap.add_argument("--embed-model", default="Qwen/Qwen3-Embedding-0.6B")
+    ap.add_argument("--embed-revision", default="97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3")
     ap.add_argument("--observer-model", default="Qwen/Qwen2.5-0.5B-Instruct")
-    ap.add_argument("--embed-model", default="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
-                    help="Mariia's default is Qwen/Qwen3-Embedding-0.6B (needs transformers>=4.51)")
-    ap.add_argument("--jsonl", help="WildChat JSONL from examples/prepare_wildchat.py")
-    ap.add_argument("--language", help="e.g. English, Ukrainian")
-    ap.add_argument("--limit", type=int, default=200, help="conversations to screen")
-    ap.add_argument("--screen-top", type=int, default=20, help="conversations sent to the observer")
+    ap.add_argument("--observer-revision", default="7ae557604adf67be50417f59c2c2f167def9a775")
+    ap.add_argument("--length-norm", choices=("sum", "mean"), default="mean")
+    ap.add_argument("--temperature", type=float, default=1.0)
+    ap.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
+    ap.add_argument("--dtype", choices=("float32",), default="float32", help="Pilot precision fixed to float32")
+    ap.add_argument("--max-seq-length", type=int, default=512)
+    ap.add_argument("--max-context-tokens", type=int, default=3000)
+    ap.add_argument("--candidate-max-chars", type=int, default=300)
+    ap.add_argument("--run-dir", help="New output directory; default results/combined/<UTC timestamp>")
+    ap.add_argument("--no-text", action="store_true", help="Omit user_text in printed/CSV table; selected JSONL retains text")
+    preliminary, _ = ap.parse_known_args()
+    config = {}
+    if preliminary.config:
+        config = json.loads(Path(preliminary.config).read_text(encoding="utf-8"))
+        allowed = {action.dest for action in ap._actions} | {"input_sha256", "ig_config"}
+        if set(config) - allowed:
+            ap.error(f"Unknown config keys: {sorted(set(config) - allowed)}")
+    ap.set_defaults(**{"input_sha256": None, "ig_config": {}, **config})
     args = ap.parse_args()
-    OUT.mkdir(exist_ok=True)
+    if min(args.limit, args.screen_top, args.max_seq_length, args.max_context_tokens, args.candidate_max_chars) < 1:
+        ap.error("Sample sizes and token/character limits must be positive")
+    if not 0 <= args.min_turns <= args.max_turns:
+        ap.error("Require 0 <= min-turns <= max-turns")
+    if not math.isfinite(args.temperature) or args.temperature <= 0:
+        ap.error("--temperature must be finite and positive")
+    if args.sem_low is not None and not math.isfinite(args.sem_low):
+        ap.error("--sem-low must be finite")
+    if args.jsonl:
+        # Relative experiment paths are consistently relative to the repo root.
+        path = Path(args.jsonl)
+        args.jsonl = str((path if path.is_absolute() else ROOT.parent / path).resolve())
+        if not args.language or args.language.casefold() == "all" or "," in args.language:
+            ap.error("JSONL runs need one explicit --language; run other languages separately")
+    return args
 
-    if args.real:
-        from promptwork import SentenceTransformerEmbedder
-        from pwmeter import HFObserver
-        embedder = SentenceTransformerEmbedder(args.embed_model)
-        observer = HFObserver(args.observer_model)
-        if args.jsonl:
-            observer.length_norm = "mean"
+
+def run_experiment(args, out_dir, manifest):
+    config = IGConfig(**args.ig_config)
+    if args.jsonl:
+        input_path = Path(args.jsonl)
+        checksum = sha256_file(input_path)
+        if args.input_sha256 and checksum != args.input_sha256:
+            raise ValueError("Input SHA-256 differs from the pinned experiment config")
+        convs, counts, languages = select_jsonl(input_path, args.language, args.limit, args.seed,
+                                               args.min_turns, args.max_turns, args.candidate_max_chars)
+        prep_path = input_path.with_suffix(".manifest.json")
+        prep = json.loads(prep_path.read_text()) if prep_path.exists() else None
+        if prep and prep.get("output_sha256") != checksum:
+            raise ValueError("Input SHA-256 differs from its preparation manifest")
+        manifest["input"] = {"path": str(input_path), "sha256": checksum,
+                             "preparation_manifest": prep,
+                             "preparation_manifest_sha256": sha256_file(prep_path) if prep else None}
+        manifest["selection"] = {"counts": counts, "languages": languages,
+                                  "rule": "eligible rows -> sorted full hash -> Random(seed:language).sample"}
     else:
-        embedder, observer = HashingEmbedder(), KeywordObserver()
+        convs = list(load_scenarios())
+        input_path = ROOT / "data/scenarios.json"
+        manifest["input"] = {"path": str(input_path), "sha256": sha256_file(input_path)}
+        manifest["selection"] = {"rule": "all scenarios; select ignored", "count": len(convs)}
+    if not convs:
+        raise ValueError("No eligible conversations selected; check language and message filters")
+    manifest["ig_config"] = asdict(config)
+    (out_dir / "selected_hashes.txt").write_text(
+        "".join(f'{c["id"]}\t{c["language"]}\n' for c in convs), encoding="utf-8")
+    with (out_dir / "selected_dialogues.jsonl").open("w", encoding="utf-8") as target:
+        for c in convs:
+            target.write(json.dumps({"conversation_hash": c["id"], "language": c["language"],
+                                     "turns": c["messages"]}, ensure_ascii=False) + "\n")
+    manifest["selected_input_sha256"] = sha256_file(out_dir / "selected_dialogues.jsonl")
+    write_json(out_dir / "run_manifest.json", manifest)
+    if args.real:
+        base, observer, model_info = real_models(args)
+        manifest["models"] = model_info
+    else:
+        base, observer = HashingEmbedder(), KeywordObserver()
+        manifest["models"] = {"embedder": "HashingEmbedder", "observer": "KeywordObserver", "toy": True}
         print("toy mode: HashingEmbedder + KeywordObserver (numbers only show the pipeline runs)")
-    config = IGConfig()  # Mariia's default: both roles update one shared state
-
-    # 1-2. load and screen everything
-    convs = list(load_jsonl(args.jsonl, args.limit, args.language)) if args.jsonl else list(load_scenarios())
+    embedder = AuditedEmbedder(base, args.max_seq_length)
     for c in convs:
         c["sem"] = semantic_gain(c, embedder, config)
         c["priority"] = screen_score(c, c["sem"])
-    chosen = sorted(convs, key=lambda c: -c["priority"])[:args.screen_top] if args.jsonl else convs
+    nonfirst = [c["sem"][k] for c in convs
+                for k in [i for i, m in enumerate(c["messages"]) if m["role"] == "user"][1:]]
+    quantiles = np.quantile(nonfirst, [.1, .25, .5, .75, .9]).tolist() if nonfirst else None
+    print("sem_bits quantiles (non-first user turns): " + (
+        ", ".join(f"{q}%={value:.4f}" for q, value in zip((10, 25, 50, 75, 90), quantiles))
+        if quantiles else "10/25/50/75/90 unavailable"))
+    sem_low = args.sem_low if args.sem_low is not None else float(np.median(nonfirst)) if nonfirst else 0.0
+    manifest["thresholds"] = {"sem_low": sem_low, "source": "explicit" if args.sem_low is not None else
+                              "selected_nonfirst_median" if nonfirst else "empty_fallback_zero",
+                              "sem_bits_quantiles": quantiles, "INFO_BITS": INFO_BITS, "TWR_novel_max": 0.5}
+    print(f"sem_low={sem_low:.6f} bits (explicit)" if args.sem_low is not None else
+          f"Temporary sem_low={sem_low:.6f} bits from selected-sample median; uncalibrated.")
+    if not args.jsonl or args.select == "all":
+        chosen = convs
+    elif args.select == "top":
+        chosen = sorted(convs, key=lambda c: (-c["priority"], c["id"]))[:args.screen_top]
+    else:
+        chosen = random.Random(args.seed).sample(convs, min(args.screen_top, len(convs)))
+    judged = {c["id"] for c in chosen}
+    manifest["judged_hashes"] = [c["id"] for c in chosen]
+    screened = [{"conversation": c["id"], "language": c["language"], "turn": turn,
+                 "sem_bits": c["sem"][k], "judged": c["id"] in judged}
+                for c in convs
+                for turn, k in enumerate((i for i, m in enumerate(c["messages"]) if m["role"] == "user"), 1)]
+    pd.DataFrame(screened).to_csv(out_dir / "screened_turns.csv", index=False)
+    manifest["embedding_norms"] = embedder.stats()
+    if args.real and not np.allclose(embedder.norms, 1.0, atol=1e-5):
+        raise ValueError("Embedding vectors are not L2-normalized")
+    write_json(out_dir / "run_manifest.json", manifest)
     print(f"screened {len(convs)} conversations, judging {len(chosen)}")
-
-    # 3. judge the chosen ones
     rows, init, final = [], [], []
-    for c in chosen:
-        df, summ = analyze(c["messages"], c["candidates"], c["z"], observer)
-        summ.pop("_states")
-        user_idx = [k for k, m in enumerate(c["messages"]) if m["role"] == "user"]
-        df["sem_bits"] = [c["sem"].get(k, (0.0, 0.0))[0] for k in user_idx]
-        df["sem_bits_per_chunk"] = [c["sem"].get(k, (0.0, 0.0))[1] for k in user_idx]
-        df.insert(0, "conversation", c["id"])
-        df.insert(1, "language", c["language"])
-        rows.append(df)
-        init.append(summ["initial_correct"])
-        final.append(summ["final_correct"])
-
-    # 4. combine
+    with (out_dir / "review.jsonl").open("w", encoding="utf-8") as review:
+        for index, c in enumerate(chosen, 1):
+            print(f'judging {index}/{len(chosen)}: {c["id"]}', flush=True)
+            if args.real:
+                observer.score_history.clear()
+            df, summ = analyze(c["messages"], c["candidates"], c["z"], observer)
+            states = summ.pop("_states")
+            review.write(json.dumps({"conversation": c["id"], "language": c["language"],
+                                    "target_source": c["target_source"], "target_index": c["z"],
+                                    "candidates": [candidate.text for candidate in c["candidates"]],
+                                    "states_after_prefix": [state.tolist() for state in states],
+                                    "observer_scores_after_prefix": observer.score_history if args.real else None},
+                                   ensure_ascii=False, allow_nan=False) + "\n")
+            review.flush()
+            user_idx = [k for k, m in enumerate(c["messages"]) if m["role"] == "user"]
+            df["sem_bits"] = [c["sem"][k] for k in user_idx]
+            df.insert(0, "conversation", c["id"])
+            df.insert(1, "language", c["language"])
+            df["combined_label"] = df.apply(lambda row: combined_label(row, sem_low), axis=1)
+            if args.no_text:
+                df["user_text"] = ""
+            rows.append(df[COLUMNS])
+            init.append(summ["initial_correct"])
+            final.append(summ["final_correct"])
+            pd.concat(rows, ignore_index=True).to_csv(out_dir / "combined_turns.csv", index=False)
+            manifest["completed_hashes"] = [entry["id"] for entry in chosen[:index]]
+            write_json(out_dir / "run_manifest.json", manifest)
     df = pd.concat(rows, ignore_index=True)
-    df["combined_label"] = df.apply(combined_label, axis=1)
-    cols = ["conversation", "turn", "combined_label", "sem_bits", "sem_bits_per_chunk", "UIG_bits",
-            "KL_shift_bits", "TWR", "user_text"]
     with pd.option_context("display.width", 220, "display.max_colwidth", 50,
                            "display.float_format", "{:.2f}".format):
-        print(df[cols].to_string(index=False))
+        print(df.to_string(index=False))
     work = df[df["combined_label"] != "TASK"]
     print("\nlabels:", work["combined_label"].value_counts().to_dict())
-    if len(work) > 2:
-        rho = work[["sem_bits", "UIG_bits"]].corr(method="spearman").iloc[0, 1]
-        print(f"Spearman(semantic gain, UIG) = {rho:.2f}  (low = the two axes measure different things)")
+    rho = work[["sem_bits", "UIG_bits"]].corr(method="spearman").iloc[0, 1] if len(work) > 2 else float("nan")
+    print(f"Spearman(sem_bits, UIG_bits) = {rho:.2f} (rank correlation; a low value alone does not establish complementary axes)")
+    manifest["spearman"] = float(rho) if math.isfinite(rho) else None
+    if args.real:
+        manifest["observer_truncation"] = {"prefixes": len(observer.prefix_lengths),
+            "prefixes_over_limit": sum(n > args.max_context_tokens for n in observer.prefix_lengths),
+            "max_untruncated_length": max(observer.prefix_lengths, default=0)}
     if not args.jsonl:
         from pwmeter.metrics import delta_acc
-        print("repair - corruption:", {k: round(v, 3) if isinstance(v, float) else v
-                                       for k, v in delta_acc(init, final).items()})
-    df.to_csv(OUT / "combined_turns.csv", index=False)
-    plot(df)
-    print(f"\nsaved to {OUT}/ (combined_turns.csv, quadrants.png)")
+        print("repair - corruption:", delta_acc(init, final))
+    plot(df, sem_low, out_dir)
+    manifest["artifacts_sha256"] = {p.name: sha256_file(p) for p in out_dir.iterdir()
+                                    if p.is_file() and p.name not in ("run_manifest.json", "run.log")}
+    print(f"saved to {out_dir}")
+
+
+class Tee:
+    def __init__(self, terminal, log):
+        self.terminal, self.log = terminal, log
+
+    def write(self, text):
+        self.terminal.write(text)
+        self.log.write(text)
+        self.log.flush()
+        return len(text)
+
+    def flush(self):
+        self.terminal.flush()
+        self.log.flush()
+
+
+def main():
+    args = parse_args()
+    out_dir = Path(args.run_dir) if args.run_dir else ROOT.parent / "results/combined" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    out_dir.mkdir(parents=True, exist_ok=False)
+    manifest = {"status": "running", "utc_timestamp": datetime.now(timezone.utc).isoformat(),
+                "parameters": vars(args), "versions": versions(), "platform": platform.platform(),
+                "source": source_provenance(), "completed_hashes": [],
+                "interpretation": "WildChat target is final assistant proxy; mean scores induce a candidate distribution, not full-answer likelihood"}
+    write_json(out_dir / "run_manifest.json", manifest)
+    try:
+        with (out_dir / "run.log").open("w", encoding="utf-8") as log:
+            with redirect_stdout(Tee(sys.stdout, log)), redirect_stderr(Tee(sys.stderr, log)):
+                run_experiment(args, out_dir, manifest)
+        manifest["status"] = "completed"
+    except Exception as exc:
+        manifest["status"] = "failed"
+        manifest["error"] = {"type": type(exc).__name__, "message": str(exc)}
+        (out_dir / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        raise
+    finally:
+        manifest["finished_utc"] = datetime.now(timezone.utc).isoformat()
+        write_json(out_dir / "run_manifest.json", manifest)
 
 
 if __name__ == "__main__":

@@ -36,29 +36,51 @@ Four hand-written test conversations in `data/scenarios.json`: a correction, syc
 - User talks the model out of 100 °C: **CORRUPTION, −5.4 bits** (largest belief shift, KL = 12.3)
 - User repeats a forgotten deadline: **RESTATEMENT**, TWR = 0.90
 
-## Combined pipeline (with Mariia's semantic gain)
+## Combined pilot (semantic gain + UIG)
 
-`combined.py` runs both methods on the same conversations:
+The unified pilot uses the existing pinned WildChat JSONL, samples from the full
+eligible language pool with a fixed seed, computes sem_bits for all sampled user
+turns, and judges all/random/top conversations. Full hashes, model revisions,
+IG settings, thresholds, scores and provenance are stored in a new run directory.
 
-1. **Load**: the test scenarios, or a WildChat JSONL from `../examples/prepare_wildchat.py`.
-2. **Screen**: Mariia's Gaussian semantic gain (`../promptwork`) on every user turn: *how much is new*.
-3. **Judge**: the LLM observer's UIG on the top-screened conversations: *does it move toward the answer*.
-4. **Combine**: one label per user turn from both axes, plus a quadrant plot.
+See [the pilot guide](../docs/COMBINED_PILOT.md) for local/Colab instructions and
+[the fixed config](../configs/combined_pilot.json). No changes to `pwmeter/` are
+required; orchestration, auditing and target lookup are in `combined_support.py`.
 
-```bash
-python combined.py                      # toy embedder + toy observer, instant
-pip install "sentence-transformers<5"   # for the real embedder
-python combined.py --real
-python combined.py --real --jsonl ../data/<file>.jsonl --language English --limit 200 --screen-top 20
+```sh
+# From the repository root:
+python demo-andrii/combined.py                         # all toy scenarios
+python demo-andrii/combined.py --config configs/combined_pilot.json  # toy pilot check
+python examples/prepare_combined_models.py --config configs/combined_pilot.json  # online once
+python demo-andrii/combined.py --config configs/combined_pilot.json --real       # cached models only
 ```
 
-| | UIG ≥ 0.5 bits | UIG ≤ −0.5 bits | small UIG |
-|---|---|---|---|
-| **much new content** | INFORMATIVE | MISLEADING | NEW_BUT_NO_EFFECT |
-| **little new content** | RESTATEMENT | MISLEADING | REPETITION / FILLER |
+Both formats use explicit `--length-norm mean` by default; `--select random` and
+`--seed 0` remain CLI defaults, while the pilot config sets `all` and seed 42.
+Scenario mode judges every scenario. JSONL runs require one explicit language;
+`--limit` is now the random sample size after scanning all eligible rows.
+`top` ranks summed sem_bits excluding the first user turn; no keyword cues.
+`random` selects `--screen-top` from the already fixed sample.
 
-REPAIR and CORRUPTION (the top answer flips) take priority. Output goes to `results_combined/combined_turns.csv` and `quadrants.png`.
-The default embedder is multilingual MiniLM, because Mariia's Qwen3-Embedding needs `transformers>=4.51`, which Intel Macs can't use; pass `--embed-model Qwen/Qwen3-Embedding-0.6B` elsewhere.
+`sem_bits` is total user-turn IG in bits, not per chunk. Novel means
+`sem_bits >= sem_low` and `TWR < 0.5`. Without `--sem-low`, the selected sample's
+non-first-user median is a temporary threshold recorded before judging; quantiles
+10/25/50/75/90 are printed. TASK and outcome-based REPAIR/CORRUPTION take priority;
+other logic and ±0.5 UIG thresholds remain unchanged. Spearman is a rank
+correlation, not proof that axes are complementary.
+
+CSV columns: conversation, language, turn, user_text, sem_bits, UIG_bits, TWR,
+outcome, label, combined_label. Original and combined labels remain separate.
+`screened_turns.csv` includes every sampled user turn and its judged flag.
+A plot, selected hashes/JSONL, review distributions/scores, log and manifest
+accompany it under `results/combined/<UTC timestamp>/`.
+
+`mean` induces length-normalized candidate probabilities, not full-answer
+likelihood. WildChat's actual final assistant answer is the reference proxy,
+not independently verified truth. The wrapper correctly maps repeated final
+answers back to their candidate indices. Both models are pinned Qwen snapshots;
+real scoring performs no downloads. The model helper performs only the explicit
+one-time model download, not a dataset download.
 
 ## Limitations
 

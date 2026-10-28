@@ -25,9 +25,10 @@ roadmap, see the [technical guide](docs/TECHNICAL.md).
 - Pinned, selective WildChat downloads followed by local per-language scoring.
 - Experiment CSVs, selected conversation hashes, and reproducibility manifests.
 
-The latest verified suite passed **72 offline tests**. Toy runs and compilation
-checks passed. Real-data and neural-model runs still need end-to-end validation;
-semantic effectiveness has not yet been established.
+The Gaussian-only workflow has a recorded real WildChat run on 10 English
+dialogues. The combined pilot is prepared for local or Colab GPU execution;
+its pretrained-model run still needs validation. The latest root suite passed
+**80 offline tests**. Semantic effectiveness has not yet been established.
 
 ## Install
 
@@ -85,6 +86,15 @@ instead compares each user turn with earlier user evidence. Assistant-only mode
 follows the paper's choice of whose evidence updates state.
 See [configuration details](docs/TECHNICAL.md#configuration) before interpreting
 results or changing these settings.
+
+## Combined pilot on your computer or Colab
+
+Use the [combined pilot guide](docs/COMBINED_PILOT.md) and
+[Colab notebook](notebooks/combined_colab.ipynb) for the unified semantic + UIG
+experiment. It reuses the existing JSONL, pins both Qwen snapshots, samples ten
+English dialogues reproducibly, and writes one self-contained run directory.
+Prepare an upload bundle with `python examples/export_combined_bundle.py`;
+no commit/push or new dataset download is needed for Colab.
 
 ## Run a WildChat experiment
 

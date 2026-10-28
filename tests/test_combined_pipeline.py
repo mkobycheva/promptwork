@@ -1,0 +1,177 @@
+"""Combined orchestration checks; no pretrained models or network access."""
+from dataclasses import asdict
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+pytest.importorskip('pandas')
+pytest.importorskip('scipy')
+pytest.importorskip('matplotlib')
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'demo-andrii'))
+import combined
+import combined_support as support
+from promptwork import IGConfig
+
+
+def write_input(path, reverse=False):
+    rows = [{'conversation_hash': f'full-hash-{i:03}', 'language': 'English' if i % 2 else 'French',
+             'turns': [{'role': 'user', 'content': 'question apple pear'},
+                       {'role': 'assistant', 'content': 'answer apple pear'},
+                       {'role': 'user', 'content': 'another fact invoice'},
+                       {'role': 'assistant', 'content': 'different final answer'}]} for i in range(30)]
+    path.write_text(''.join(json.dumps(row) + '\n' for row in (rows[::-1] if reverse else rows)))
+    return rows
+
+
+def test_final_repeated_answer_targets_actual_last():
+    messages = [{'role': 'assistant', 'content': text} for text in ['A', 'B', 'A']]
+    candidates, target = support.candidates_for_messages(messages)
+    assert [candidate.text for candidate in candidates] == ['A', 'B']
+    assert target == 0
+
+
+def test_combined_selection_shared_sampler_and_order(tmp_path):
+    a, b = tmp_path / 'a.jsonl', tmp_path / 'b.jsonl'
+    rows = write_input(a)
+    write_input(b, reverse=True)
+    selected, counts, languages = support.select_jsonl(a, 'ENGLISH', 5, 42)
+    again = support.select_jsonl(b, 'english', 5, 42)[0]
+    assert selected == again
+    assert selected != support.select_jsonl(a, 'English', 5, 1)[0]
+    assert counts == {'scanned': 30, 'language_matched': 15, 'eligible': 15, 'selected': 5}
+    assert languages == ['English']
+    from examples.wildchat_run import select_rows
+    expected, _ = select_rows(rows, 'English', 5, 1, 42, 4, 20)
+    assert [c['id'] for c in selected] == [r['conversation_hash'] for r in expected]
+    assert all(c['id'].startswith('full-hash-') for c in selected)
+    with pytest.raises(ValueError, match='explicit'):
+        support.select_jsonl(a, 'all', 5, 42)
+
+
+def test_normalization_and_pinned_local_lookup(monkeypatch):
+    import huggingface_hub
+    calls = []
+    monkeypatch.setattr(huggingface_hub, 'snapshot_download', lambda **kw: calls.append(kw) or '/tmp/snapshot')
+    with pytest.raises(ValueError, match='pinned'):
+        support.cached_snapshot('a/model', 'main')
+    assert support.cached_snapshot('a/model', 'a' * 40) == '/tmp/snapshot'
+    assert calls == [{'repo_id': 'a/model', 'revision': 'a' * 40, 'local_files_only': True,
+                      'allow_patterns': ['*.json', '*.safetensors', '*.txt', '*.model', '*.tiktoken']}]
+
+
+def test_prepare_models_uses_exact_revisions(monkeypatch):
+    import huggingface_hub
+    spec = importlib.util.spec_from_file_location('prepare_combined_models', ROOT / 'examples/prepare_combined_models.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    calls = []
+    monkeypatch.setattr(huggingface_hub, 'snapshot_download', lambda **kw: calls.append(kw) or '/tmp/snapshot')
+    config = json.loads((ROOT / 'configs/combined_pilot.json').read_text())
+    module.prepare_models(config, check_only=True)
+    assert len(calls) == 2
+    assert all(call['local_files_only'] for call in calls)
+    assert [c['revision'] for c in calls] == [config['embed_revision'], config['observer_revision']]
+    prepared = list(calls)
+    calls.clear()
+    support.cached_snapshot(config['embed_model'], config['embed_revision'])
+    assert calls[0]['allow_patterns'] == prepared[0]['allow_patterns']
+    assert calls[0]['local_files_only'] is True
+
+
+
+def invoke(monkeypatch, args):
+    monkeypatch.setattr(sys, 'argv', ['combined.py', *args])
+    combined.main()
+
+
+def test_toy_artifacts_all_top_random_and_threshold(monkeypatch, tmp_path):
+    source = tmp_path / 'input.jsonl'
+    write_input(source)
+    snapshots = {}
+    for mode in ('all', 'top', 'random'):
+        run_dir = tmp_path / mode
+        invoke(monkeypatch, ['--jsonl', str(source), '--language', 'English', '--limit', '5',
+                             '--select', mode, '--screen-top', '2', '--seed', '42',
+                             '--run-dir', str(run_dir)])
+        import pandas as pd
+        screened = pd.read_csv(run_dir / 'screened_turns.csv')
+        judged = pd.read_csv(run_dir / 'combined_turns.csv')
+        manifest = json.loads((run_dir / 'run_manifest.json').read_text())
+        assert manifest['status'] == 'completed'
+        assert manifest['input']['sha256'] == support.sha256_file(source)
+        assert manifest['ig_config'] == asdict(IGConfig())
+        assert len(manifest['judged_hashes']) == (5 if mode == 'all' else 2)
+        assert screened.groupby('conversation')['judged'].first().sum() == (5 if mode == 'all' else 2)
+        assert list(judged) == combined.COLUMNS
+        assert len(screened) == 10
+        assert (run_dir / 'quadrants.png').read_bytes().startswith(b'\x89PNG')
+        assert len((run_dir / 'selected_hashes.txt').read_text().splitlines()) == 5
+        assert (run_dir / 'run.log').exists()
+        assert len((run_dir / 'review.jsonl').read_text().splitlines()) == len(manifest['judged_hashes'])
+        snapshots[mode] = (screened[['conversation', 'turn', 'sem_bits']], manifest)
+    for mode in ('top', 'random'):
+        assert snapshots['all'][0].equals(snapshots[mode][0])
+        assert snapshots['all'][1]['thresholds'] == snapshots[mode][1]['thresholds']
+    explicit = tmp_path / 'explicit'
+    invoke(monkeypatch, ['--jsonl', str(source), '--language', 'english', '--limit', '2',
+                         '--sem-low', '0.8', '--run-dir', str(explicit)])
+    assert json.loads((explicit / 'run_manifest.json').read_text())['thresholds']['sem_low'] == .8
+    with pytest.raises(FileExistsError):
+        invoke(monkeypatch, ['--run-dir', str(explicit)])
+
+
+def test_config_overrides_and_input_checksum(monkeypatch, tmp_path):
+    source = tmp_path / 'input.jsonl'
+    write_input(source)
+    config = tmp_path / 'config.json'
+    config.write_text(json.dumps({'jsonl': str(source), 'language': 'English', 'limit': 5,
+                                  'input_sha256': 'wrong', 'select': 'all'}))
+    output = tmp_path / 'failed'
+    with pytest.raises(ValueError, match='SHA-256'):
+        invoke(monkeypatch, ['--config', str(config), '--limit', '2', '--run-dir', str(output)])
+    manifest = json.loads((output / 'run_manifest.json').read_text())
+    assert manifest['status'] == 'failed' and manifest['parameters']['limit'] == 2
+    assert (output / 'error.txt').exists()
+
+
+@pytest.mark.parametrize('cache_api', ['native', 'negative_only'])
+def test_cached_observer_matches_full_forward_without_download(monkeypatch, cache_api):
+    torch = pytest.importorskip('torch')
+    transformers = pytest.importorskip('transformers')
+    crop_calls = []
+    if cache_api == 'negative_only':
+        from transformers.cache_utils import DynamicCache
+        original_crop = DynamicCache.crop
+        def negative_only_crop(cache, count):
+            if count >= 0:
+                raise ValueError('Only negative removal counts are supported')
+            crop_calls.append(count)
+            return original_crop(cache, count)
+        monkeypatch.setattr(DynamicCache, 'crop', negative_only_crop)
+    # Random tiny model, instantiated locally; no from_pretrained/download.
+    torch.manual_seed(1)
+    config = transformers.Qwen2Config(vocab_size=32, hidden_size=16, intermediate_size=32,
+                                     num_hidden_layers=1, num_attention_heads=2,
+                                     num_key_value_heads=1, max_position_embeddings=128)
+    model = transformers.Qwen2ForCausalLM(config).eval()
+    class Tokenizer:
+        chat_template = None
+        def __call__(self, text, **kwargs):
+            return {'input_ids': [ord(c) % 31 + 1 for c in text]}
+    observer = support.AuditedObserver.__new__(support.AuditedObserver)
+    observer.torch, observer.tok, observer.model = torch, Tokenizer(), model
+    observer.device, observer.probe = 'cpu', 'answer'
+    observer.max_context_tokens = 100
+    observer.prefix_lengths, observer.score_history = [], []
+    for norm in ('sum', 'mean'):
+        observer.length_norm = norm
+        result = support.validate_observer(observer)
+        assert result['passed'] and result['max_abs_error'] < 1e-4
+    if cache_api == 'negative_only':
+        assert crop_calls and all(count < 0 for count in crop_calls)

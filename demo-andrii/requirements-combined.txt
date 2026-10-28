@@ -1,0 +1,12 @@
+# One combined environment; keep Colab's installed CUDA-enabled torch.
+# Model commits are pinned in configs/combined_pilot.json; runtime versions are recorded.
+numpy>=1.24
+pandas>=2
+scipy
+matplotlib
+torch>=2.2
+transformers>=4.51,<6
+sentence-transformers>=3,<7
+huggingface_hub
+pyarrow
+pytest

@@ -50,9 +50,10 @@ Implemented:
 - Local, deterministic per-language selection and seven-config scoring.
 - Offline tests using random vectors, synthetic dialogues, and synthetic parquet.
 
-The latest verified suite passed **72 tests**. Both WildChat scripts compiled,
-and the offline toy runner completed. Real dataset downloads and neural-model
-execution have not yet been validated as part of these checks. We have an
+The latest root suite passed **80 tests**. Both WildChat scripts compiled,
+and the offline toy runner completed. Local artifacts confirm preparation of shard 0 and a real Gaussian-only
+run on ten English dialogues. The pretrained combined pilot has not been run
+as part of these checks; see [the pilot guide](COMBINED_PILOT.md). We have an
 implementation and an offline verification suite, not empirical evidence that
 the metric identifies useful user contributions.
 
@@ -168,8 +169,9 @@ IG = 0.5 * (logdet(J_new) - logdet(J_old))
 ```
 
 Without an anchor, weights are exactly 1 and bypass the cutoff. A zero-vector
-anchor has cosine zero. Embeddings are normalized only for cosine; the posterior
-update uses raw embedding vectors.
+anchor has cosine zero. SentenceTransformerEmbedder returns L2-normalized
+embeddings, and the posterior uses those normalized vectors. The core does not normalize custom embedder
+outputs; it uses the vectors supplied by the adapter.
 
 The production code stores covariance rather than precision. After dropping
 zero-weight chunks, it computes:
@@ -313,8 +315,8 @@ semantic understanding make it suitable only for tests and demonstrations.
 
 `SentenceTransformerEmbedder` defaults to `Qwen/Qwen3-Embedding-0.6B`, with
 configurable model name, device, and batch size (default 32). It returns float64
-arrays containing raw model embeddings. Alternative model names can be supplied
-without changing scoring code; their suitability has not been established here.
+arrays containing L2-normalized model embeddings. Alternative model names can
+be supplied without changing scoring code; their suitability has not been established here.
 
 Model-specific query prefixes, instructions, and document/query distinctions
 are not added automatically. If a model needs them, implement an adapter with
@@ -636,8 +638,8 @@ real-world mutual information.
 
 ### Next empirical steps
 
-1. Validate a small real, pinned shard download and compare its schema, exact
-   language labels, counts, hashes, and manifest against expectations.
+1. Preserve the verified shard-0 input and Gaussian-only run, and validate the
+   [combined pilot](COMBINED_PILOT.md) end to end on the same local dataset.
 2. Run the neural embedder check, inspect norms and truncation, then complete a
    small real-data run with preserved artifacts and manifests.
 3. Label a sample of user turns as corrections, agreements, added facts,
