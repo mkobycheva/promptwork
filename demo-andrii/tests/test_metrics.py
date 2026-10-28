@@ -1,5 +1,4 @@
 """Formula checks against numbers from the papers."""
-import numpy as np
 
 from pwmeter import metrics as M
 

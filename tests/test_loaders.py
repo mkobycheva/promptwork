@@ -1,10 +1,7 @@
 """Offline synthetic tests for the common conversation layer."""
 from collections import Counter
-import importlib.util
 import json
-from pathlib import Path
 import random
-import zipfile
 
 import pyarrow as pa
 import pyarrow.parquet as pq

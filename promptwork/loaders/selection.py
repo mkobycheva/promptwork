@@ -2,7 +2,6 @@
 from collections import Counter
 import random
 from .reader import read_jsonl
-from .schema import to_disk
 
 
 def select_metadata(rows, languages='all', n_per_language=25, top_languages=5,
