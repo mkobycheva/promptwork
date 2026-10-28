@@ -151,6 +151,52 @@ Use this to find implementation/data problems, not to calibrate thresholds on
 an arbitrarily favourable example.
 
 Once the pilot works, compare sum/mean or stronger observers on the **same**
-selected hashes. Only afterwards remove duplicate streaming/baseline runners.
+selected hashes. The duplicate observer and obsolete Colab workflow are now
+removed. Public compatibility wrappers and active local tooling remain.
 The unused calibration helpers, their scikit-learn dependency, and the unused
 judge prompt stub have been removed.
+
+## Cleanup regression check
+
+Offline checks: **86 tests at the repository root**, **7 in demo-andrii/**.
+The portable cache restore is now in HFObserver; preflight remains enabled.
+The removed audit wrapper's raw score history and observer truncation statistics
+are intentionally absent. This does not remove any CSV column or probability
+state, and is not intended to change sem_bits, UIG_bits or combined_label.
+
+The following commands are prepared for manual execution, not run during cleanup.
+Run from the repository root in a normal Mac terminal for MPS access:
+
+```sh
+ONLY=wildchat_combined PYTHON=.venv/bin/python DEVICE=mps DOWNLOAD_MODELS=0 \
+  bash scripts/run_real.sh results/real_runs/cleanup2-wildchat-combined
+```
+
+This reads the same prepared WildChat input, preserves its first-200 window,
+and judges the top 20 eligible conversations. It uses seed 42, pinned Qwen3
+embeddings and Qwen2.5 observer, mean normalization and --no-text. Do not use an
+old completed output directory: resumption would skip that run. Set a different
+new path if the example path already exists. No model download is requested.
+
+After it finishes:
+
+```sh
+.venv/bin/python scripts/compare_combined_runs.py \
+  results/real_runs/20261028T190237Z/wildchat_combined \
+  results/real_runs/cleanup2-wildchat-combined/wildchat_combined
+```
+
+The comparator matches `(conversation, turn)`, requires identical combined_label,
+and checks absolute differences in sem_bits and UIG_bits <=1e-4 (no relative
+tolerance). It reports aggregate counts only, never row texts. Missing or extra
+keys, duplicate keys and non-finite values fail the check. Exit 0 means MATCH,
+1 means differences, 2 means invalid/missing input. It has been prepared, not run.
+
+To produce/update a text-free run summary manually:
+
+```sh
+python scripts/summarize_real.py results/real_runs/cleanup2-wildchat-combined
+```
+
+The local model downloader, fixed config and requirements-combined.txt are
+retained because they support this local workflow independently of Colab.

@@ -26,8 +26,8 @@ roadmap, see the [technical guide](docs/TECHNICAL.md).
 - Experiment CSVs, selected conversation hashes, and reproducibility manifests.
 
 The Gaussian-only workflow has a recorded real WildChat run on 10 English
-dialogues. The combined pilot is prepared for local CPU/GPU execution;
-its pretrained-model run still needs validation. The latest offline suites passed
+dialogues. The combined pilot supports local CPU/GPU execution;
+existing real outputs need regression comparison and manual evaluation. The latest offline suites passed
 **86 tests at the repository root** and **7 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
 
 ## Install
@@ -114,7 +114,9 @@ chunk-length rules do not establish cross-language comparability.
 
 | Directory | Purpose |
 | --- | --- |
-| `promptwork/` | Library implementation |
+| `promptwork/` | Library and shared `loaders/` data layer |
+| `demo-andrii/` | UIG observer, standalone demo and combined runner |
+| `scripts/` | Manual real-run orchestration, summaries and CSV comparison |
 | `examples/` | Embedder check, demos, dataset preparation, scoring, and inspection |
 | `tests/` | Offline tests |
 | `docs/` | Technical reference and detailed roadmap |
@@ -124,6 +126,7 @@ To run the complete test suite after installing `dev` and `data`:
 
 ```sh
 python -m pytest -q --tb=short
+(cd demo-andrii && python -m pytest -q --tb=short)
 ```
 
 ## What remains
@@ -156,3 +159,12 @@ Cache the embedding model first; scoring is offline. The in-memory schema is
 retain `conversation_hash` instead of `id`. Selection uses two passes and the
 existing seeded sample over sorted hashes. See the [technical guide](docs/TECHNICAL.md#shared-data-layer)
 for commits, reconstruction rules, manifests, and combined-run instructions.
+
+## Compare a cleanup run
+
+Real scoring is manual. To rerun just the existing WildChat combined experiment
+into a new directory, see the exact command in the [pilot guide](docs/COMBINED_PILOT.md#cleanup-regression-check).
+Its CSV can then be compared with `scripts/compare_combined_runs.py` (no models).
+The observer implementation is HFObserver; its duplicate wrapper was removed.
+Raw observer score-history and observer-truncation JSON fields are no longer
+exported. Probability states and all CSV columns remain available.

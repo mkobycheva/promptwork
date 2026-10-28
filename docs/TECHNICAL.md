@@ -570,7 +570,16 @@ validity, cross-language comparability, or end-to-end performance on real data.
 | `promptwork/embedders.py` | Protocol, hashing adapter, lazy neural adapter |
 | `examples/check_embedder.py` | Shape/finiteness/norm check before demos |
 | `examples/demo.py` | Fictional dialogue and mode comparisons |
-| `examples/prepare_wildchat.py` | Pinned selective download and local JSONL preparation |
+| `examples/prepare_wildchat.py` | Compatibility wrapper for packaged WildChat preparation |
+| `promptwork/loaders/` | Shared schema, reader, two-pass selection, pinned sources and fixtures |
+| `demo-andrii/combined.py` | Semantic Gaussian gain plus UIG, with cached HFObserver |
+| `demo-andrii/combined_support.py` | Model snapshots, candidate targets and scoring preflight |
+| `demo-andrii/demo.py` | UIG-only offline scenarios or local JSONL |
+| `examples/prepare_combined_models.py` | Separate manual download/check of pinned models |
+| `configs/combined_pilot.json` | Local experiment preset and pinned model revisions |
+| `scripts/run_real.sh` | Manual resumable runs; ONLY selects one run |
+| `scripts/summarize_real.py` | Text-free numeric summaries and run timing |
+| `scripts/compare_combined_runs.py` | Text-free CSV regression comparison |
 | `examples/wildchat_run.py` | Local per-language selection and seven-config scoring |
 | `examples/inspect_turns.py` | Local CSV inspection: weights, chunk-count correlation, and example turns |
 | `tests/` | Offline mathematical, API, segmentation, and pipeline tests |
@@ -583,6 +592,9 @@ The repository is organized as follows:
 promptwork/
 ├── promptwork/        # Installable library
 ├── examples/          # Demos, preparation, scoring, and inspection scripts
+├── demo-andrii/       # UIG and combined workflow
+├── scripts/           # Manual real-run tools
+├── configs/           # Local experiment preset
 ├── tests/             # Offline test suite
 ├── docs/              # Technical documentation
 ├── README.md
@@ -594,8 +606,9 @@ Local files excluded from commits live separately: downloaded data under
 `data/`, runs under `results/`, and obsolete code under `archive/`. The old
 root-level streaming runner is preserved at `archive/wildchat_run.py`; earlier
 root-level CSVs are preserved under `results/legacy/`. They are not the current
-workflow and are not included in Git. Environment, cache, macOS metadata, and
-R-session files are ignored as well.
+workflow and are not included in Git. Environment, cache and macOS metadata files are ignored as well.
+The obsolete Colab notebook and upload exporter have been retired; local model
+preparation, config and combined requirements remain in use.
 
 Use the scripts under `examples/`. To inspect an existing run:
 
@@ -666,11 +679,13 @@ real-world mutual information.
 
 ### Engineering improvements
 
-- Explicit model revision pinning and a dependency lock for stronger replication.
-- Memory-bounded selection for large JSONL files and batch-oriented preparation
-  that avoids retaining an entire shard's accepted rows.
-- Duplicate-hash policy, clearer missing-language reporting, and recovery after
-  interrupted runs; current run directories cannot be reused.
+- A dependency lock for stronger replication; combined model revisions are
+  already pinned.
+- Stream accepted WildChat preparation rows directly into SQLite rather than
+  retaining one shard's accepted rows; JSONL selection is already two-pass.
+- Consistent duplicate-hash policy and clearer missing-language reporting. The
+  manual runner skips completed runs and preserves incomplete outputs; retrying
+  an interrupted scoring run still requires a new output directory.
 - Stronger source provenance for uncommitted changes/local model directories,
   and machine-readable summaries retaining more than four decimal places.
 - Performance measurements on real dimensions and chunk counts, plus stress
@@ -779,3 +794,33 @@ observed full-file count, not an assertion of equality with the card's 148,715.
 The first 1,000 converted rows exactly matched a bounded read of the pinned
 source JSON; the local manifest records this check. Annotation parquet SHA256:
 `e5e0c0458cdd6763a1e778cd81ecfebc8e83430451a6910b1fdc1a43794bc6c1`.
+
+### Cleanup verification and manual comparison
+
+Both offline suites currently pass: **86 root tests and 7 demo-andrii tests**.
+HFObserver now owns negative-count cache restoration, including the
+negative-only API regression test. There is no second scoring implementation.
+`validate_observer` and its full-forward oracle remain as preflight/test checks.
+
+Removed JSON fields: `review.jsonl.observer_scores_after_prefix` and
+`run_manifest.json.observer_truncation` (prefixes, prefixes_over_limit,
+max_untruncated_length). Candidate probability states, preflight diagnostics,
+embedding statistics and all CSV columns remain. See the
+[pilot regression instructions](COMBINED_PILOT.md#cleanup-regression-check).
+The ordinal API, Wasserstein metric, slow Gaussian reference, toy observers,
+fixtures, compatibility wrappers and active standalone CSV outputs are retained.
+
+Safe command checks (no model loading):
+
+```sh
+python -m promptwork.loaders prepare wildchat --help
+python -m promptwork.loaders prepare wildfeedback --help
+python -m promptwork.loaders score --help
+python demo-andrii/combined.py --help
+python demo-andrii/demo.py --help
+python examples/prepare_combined_models.py --help
+bash scripts/run_real.sh --help
+```
+
+Downloads and real-scoring commands elsewhere in this guide are manual, not
+part of offline verification. Optional neural imports remain lazy in the core.
