@@ -27,7 +27,7 @@ def softmax(x: np.ndarray, temperature: float = 1.0) -> np.ndarray:
 class Observer:
     """Base class. Subclasses implement `scores` (unnormalised log-scores)."""
 
-    temperature: float = 1.0  # set by calibrate.fit_temperature
+    temperature: float = 1.0  # fixed scoring temperature
 
     def scores(self, messages: list[Message], candidates: list[Candidate]) -> np.ndarray:
         raise NotImplementedError

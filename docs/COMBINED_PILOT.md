@@ -189,4 +189,5 @@ an arbitrarily favourable example.
 
 Once the pilot works, compare sum/mean or stronger observers on the **same**
 selected hashes. Only afterwards remove duplicate streaming/baseline runners
-and unused calibration/judge stubs. The current preparation keeps these intact.
+and the unused judge stub. The unused calibration helpers and their scikit-learn
+dependency have been removed.

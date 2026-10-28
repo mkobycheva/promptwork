@@ -1,6 +1,5 @@
 pandas
 scipy
-scikit-learn
 matplotlib
 pytest
 
