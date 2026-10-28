@@ -50,7 +50,7 @@ Implemented:
 - Local, deterministic per-language selection and seven-config scoring.
 - Offline tests using random vectors, synthetic dialogues, and synthetic parquet.
 
-The latest offline suites passed **80 tests at the repository root** and
+The latest offline suites passed **86 tests at the repository root** and
 **7 in `demo-andrii/`**. Both WildChat scripts compiled,
 and the offline toy runner completed. Local artifacts confirm preparation of shard 0 and a real Gaussian-only
 run on ten English dialogues. The pretrained combined pilot has not been run
@@ -677,3 +677,105 @@ real-world mutual information.
   tests for numerical stability over long dialogues.
 
 These are remaining tasks, not features already present in the library.
+
+## Shared data layer
+
+The package `promptwork.loaders` is independent of metric code and imports
+pyarrow/Hub only when preparing a dataset. Install `.[data]`; wheel packages
+include all loader modules and `fixtures/scenarios.json`.
+
+In memory, a conversation has `id: str`, `source: wildchat|wildfeedback|fixture`,
+`language: str`, `turns: [{role: user|assistant, content: str, labels?: dict}]`,
+and optional `meta: dict`. `read_jsonl(path, languages=None, min_turns=None,
+max_turns=None, limit=None)` streams validated rows and names file and line on
+errors. Old JSONL retains exactly `conversation_hash`, `language`, `turns`;
+new source/meta/labels are optional. Missing source means WildChat. Text is not
+stripped or translated. Unsupported roles and null content are validation errors.
+
+Selection pass one retains only IDs, languages and message counts. Top-language
+counts are computed before message filtering. Within a language, candidates are
+hash-sorted and sampled with `random.Random(f"{seed}:{language}").sample`.
+Pass two loads only selected dialogue texts and restores sample order. Memory is
+O(number of compact records + selected text), not O(all conversation text).
+The compatibility script exports the old selection return shape for callers.
+
+### Sources and preparation
+
+- WildChat: `allenai/WildChat-1M` at
+  `7d6490e462285cf85d91eabea0f9a954fbddcd1f`, default shards 0,7, fraction .05,
+  salt `promptwork-v1`. Preparation code and SQLite hash sorting moved unchanged
+  from `examples/prepare_wildchat.py`; that file is now a compatibility wrapper.
+- WildFeedback: only `sat_dsat_annotation` from `microsoft/WildFeedback`.
+  Original source JSON-array commit:
+  `8b1a3e530b949d6aacfad6ba8912e209a05bc846`. Converted parquet commit:
+  `33d02fbd1fca43c7192de3dbcc6ac67522b7c9bc`, exact file
+  `sat_dsat_annotation/train/0000.parquet` (565,097,030 bytes). Both commits and
+  input/output SHA256 values are recorded. Size is printed before download;
+  `--yes` authorizes the sub-5-GB file. Preparation stops above 5 GB.
+- Fixtures: seven original synthetic dialogues, four with candidates/correct and
+  three Ukrainian accounting toy dialogues. `load_fixtures()` returns fresh
+  objects. Both scenario runners and the Gaussian toy runner use this one file;
+  the old scenario JSON and inline toy copy have been removed.
+
+WildFeedback rows are streamed in batches within row groups. `UtterranceId == 0`
+(double r) starts a conversation; open state survives group/file boundaries.
+Validation requires contiguous UtterranceId, TurnId growing per user/assistant
+pair, alternating User/Agent roles, complete exchanges and nonempty content.
+Failures are counted with reasons and reported rather than silently dropped.
+IDs are the first 32 hexadecimal SHA256 characters of UTF-8 JSON arrays of
+`[role, content]` pairs, `ensure_ascii=False`, separators `(',', ':')`. Labels do
+not affect IDs. Language is English from the dataset card, not a detected field.
+Duplicate selected content IDs are deduplicated and counted. `meta.domain` is the
+most frequent non-null Domain (first encountered breaks a tie).
+
+Each row keeps labels as given: State→state, Intent→intent, Domain→domain,
+Preceeding→preceding, Satisfaction→satisfied, Disatisfaction→dissatisfied,
+Satisfaction-Justificiation→satisfaction_reason, and
+Dissatisfaction-Justificiation→dissatisfaction_reason. Reason strings are parsed
+as JSON lists; nullable domain/preceding remain null, raw State case is retained.
+Summary is omitted. Labels are never filters or scoring inputs; there is no
+`--only-dissatisfied` option or label-analysis run.
+
+Defaults: 4–20 messages, sample fraction .05, salt `promptwork-v1`.
+Content-hash sampling is deterministic and independent of file order. Outputs
+are SQLite-sorted by ID, checksummed and accompanied by a manifest. A matching
+output/checksum/parameter set skips work unless `--force` is specified.
+
+### Reproduce the English runs
+
+```sh
+python -m promptwork.loaders prepare wildchat --languages English --yes
+python -m promptwork.loaders prepare wildfeedback --yes
+python examples/prepare_combined_models.py --config configs/combined_pilot.json
+python examples/wildchat_run.py --input data/wildchat/wildchat_english_7d6490e4_s0-7_f0.05.jsonl --languages English --n-per-language 100 --no-text
+python examples/wildchat_run.py --input data/wildfeedback/wildfeedback_English_33d02fbd_f0.05.jsonl --languages English --n-per-language 100 --no-text
+```
+
+If the Hub cache is deliberately partial, pass `--model` with the pinned local
+embedding snapshot path. The combined configuration pins Qwen3-Embedding-0.6B
+at `97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3` and Qwen2.5-0.5B-Instruct
+at `7ae557604adf67be50417f59c2c2f167def9a775`. Transformers >=4.51 supports
+the requested Qwen embedding path; older environments should explicitly select
+`paraphrase-multilingual-MiniLM-L12-v2`. Baseline toy comparisons use their frozen
+environment; neural values can vary across hardware/library versions.
+
+For each prepared JSONL, create a local prefix file containing its first 200 lines
+(without changing the prepared file), then run:
+
+```sh
+python demo-andrii/combined.py --jsonl PREFIX.jsonl --language English --limit 200 --select top --screen-top 20 --real --no-text
+```
+
+The prefix defines the requested first-200 window; combined retains its existing
+candidate eligibility and sorted seeded selection within that window. Its
+last-assistant target is a proxy, not verified correctness. `demo-andrii/demo.py`
+now reads local data using `--jsonl PATH --limit N`; the unpinned WildChat-4.8M
+streaming loader was removed. The candidate builder remains in pwmeter.
+
+The first complete annotation reconstruction counted **88,920 conversations**
+across 1,017,754 rows, with **15 validation failures (empty content)** and 88,905
+valid conversations. Default filtering/sampling wrote 4,061 dialogues. This is an
+observed full-file count, not an assertion of equality with the card's 148,715.
+The first 1,000 converted rows exactly matched a bounded read of the pinned
+source JSON; the local manifest records this check. Annotation parquet SHA256:
+`e5e0c0458cdd6763a1e778cd81ecfebc8e83430451a6910b1fdc1a43794bc6c1`.

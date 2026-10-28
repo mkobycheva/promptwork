@@ -28,7 +28,7 @@ roadmap, see the [technical guide](docs/TECHNICAL.md).
 The Gaussian-only workflow has a recorded real WildChat run on 10 English
 dialogues. The combined pilot is prepared for local or Colab GPU execution;
 its pretrained-model run still needs validation. The latest offline suites passed
-**80 tests at the repository root** and **7 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
+**86 tests at the repository root** and **7 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
 
 ## Install
 
@@ -132,9 +132,29 @@ python -m pytest -q --tb=short
 
 The next steps are real-data validation, labelled evaluation of user turn types,
 comparison of state modes and embedding models, and language-aware segmentation
-validation. Engineering work includes stronger model/dependency pinning and
-memory-bounded selection for large datasets.
+validation. Engineering work includes stronger model/dependency pinning. Dialogue selection
+now keeps only IDs, languages and message counts before loading selected texts.
 
 Correction detection and novelty relative to the LLM are not implemented.
 The [detailed roadmap](docs/TECHNICAL.md#work-left) separates empirical,
 research, and engineering tasks.
+
+## Shared data layer
+
+`promptwork.loaders` provides one validated JSONL reader for pinned WildChat-1M,
+WildFeedback's `sat_dsat_annotation`, and seven packaged synthetic fixtures.
+Existing WildChat JSONL files and checksums remain valid. Labels are metadata;
+they never affect selection or scoring.
+
+```sh
+python -m promptwork.loaders prepare wildchat --languages English --yes
+python -m promptwork.loaders prepare wildfeedback --yes
+python examples/wildchat_run.py --input data/wildchat/wildchat_english_7d6490e4_s0-7_f0.05.jsonl --languages English --n-per-language 100 --no-text
+python examples/wildchat_run.py --input data/wildfeedback/wildfeedback_English_33d02fbd_f0.05.jsonl --languages English --n-per-language 100 --no-text
+```
+
+Cache the embedding model first; scoring is offline. The in-memory schema is
+`{id, source, language, turns: [{role, content, labels?}], meta?}`; disk records
+retain `conversation_hash` instead of `id`. Selection uses two passes and the
+existing seeded sample over sorted hashes. See the [technical guide](docs/TECHNICAL.md#shared-data-layer)
+for commits, reconstruction rules, manifests, and combined-run instructions.
