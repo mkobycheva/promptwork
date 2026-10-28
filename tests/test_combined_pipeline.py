@@ -164,14 +164,20 @@ def test_cached_observer_matches_full_forward_without_download(monkeypatch, cach
         chat_template = None
         def __call__(self, text, **kwargs):
             return {'input_ids': [ord(c) % 31 + 1 for c in text]}
-    observer = support.AuditedObserver.__new__(support.AuditedObserver)
+    observer = support.HFObserver.__new__(support.HFObserver)
     observer.torch, observer.tok, observer.model = torch, Tokenizer(), model
     observer.device, observer.probe = 'cpu', 'answer'
     observer.max_context_tokens = 100
-    observer.prefix_lengths, observer.score_history = [], []
     for norm in ('sum', 'mean'):
         observer.length_norm = norm
         result = support.validate_observer(observer)
         assert result['passed'] and result['max_abs_error'] < 1e-4
+        candidates = [support.Candidate('A B C'), support.Candidate('D E F G')]
+        messages = [{'role': 'user', 'content': 'Choose the matching option.'}]
+        fast = observer.scores(messages, candidates)
+        reference = support.reference_observer_scores(observer, messages, candidates)
+        np.testing.assert_allclose(fast, reference, rtol=1e-4, atol=1e-4)
+        np.testing.assert_allclose(fast, observer.scores(messages, candidates[::-1])[::-1],
+                                   rtol=1e-4, atol=1e-4)
     if cache_api == 'negative_only':
         assert crop_calls and all(count < 0 for count in crop_calls)

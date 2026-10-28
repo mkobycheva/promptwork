@@ -158,62 +158,6 @@ class AuditedEmbedder:
                 'length_measure': 'untruncated adapter-tokenizer length, with special tokens'}
 
 
-class AuditedObserver(HFObserver):
-    """Audit observer scoring and use portable negative-count cache cropping.
-
-    The candidate likelihood calculation follows HFObserver; this wrapper uses
-    crop(-tokens_added), supported by both old and new Transformers APIs, so the
-    underlying pwmeter package can remain unchanged.
-    """
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.prefix_lengths = []
-        self.score_history = []
-
-    def scores(self, messages, candidates):
-        torch = self.torch
-        base = getattr(self.model, self.model.base_model_prefix)
-        head = self.model.get_output_embeddings()
-        prompt = torch.tensor([self._prompt_ids(messages)], device=self.device)
-        candidate_ids = [self.tok(c.text, add_special_tokens=False)['input_ids'] for c in candidates]
-        scores = np.full(len(candidates), -1e9)
-        with torch.no_grad():
-            context = base(input_ids=prompt, use_cache=True)
-            past = context.past_key_values
-            first = torch.nn.functional.log_softmax(head(context.last_hidden_state[:, -1]).float(), dim=-1)[0]
-            for index, tokens in enumerate(candidate_ids):
-                if not tokens:
-                    continue
-                score = first[tokens[0]].item()
-                if len(tokens) > 1:
-                    if hasattr(past, 'crop'):
-                        cache = past
-                    else:
-                        import copy
-                        cache = copy.deepcopy(past)
-                    step = base(input_ids=torch.tensor([tokens[:-1]], device=self.device),
-                                past_key_values=cache, use_cache=True)
-                    logp = torch.nn.functional.log_softmax(head(step.last_hidden_state).float(), dim=-1)[0]
-                    rows = torch.arange(len(tokens) - 1, device=logp.device)
-                    score += logp[rows, torch.tensor(tokens[1:], device=logp.device)].sum().item()
-                    if hasattr(past, 'crop'):
-                        # Remove exactly the added candidate-prefix tokens.
-                        # Positive absolute lengths are rejected by newer APIs.
-                        past.crop(-(len(tokens) - 1))
-                scores[index] = score / len(tokens) if self.length_norm == 'mean' else score
-        self.score_history.append(scores.tolist())
-        return scores
-
-    def _prompt_ids(self, messages):
-        msgs = [{'role': m['role'], 'content': m['content']} for m in messages]
-        msgs.append({'role': 'user', 'content': self.probe})
-        text = (self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
-                if getattr(self.tok, 'chat_template', None) else
-                '\n'.join(f"{m['role']}: {m['content']}" for m in msgs) + '\nassistant:')
-        self.prefix_lengths.append(len(self.tok(text, add_special_tokens=False)['input_ids']))
-        return super()._prompt_ids(messages)
-
-
 def reference_observer_scores(observer, messages, candidates):
     """Short full-forward oracle for checking KV-cache scoring before a real run."""
     torch = observer.torch
@@ -264,13 +208,11 @@ def real_models(args):
     embedder = SentenceTransformerEmbedder(embed_path, device=device)
     embedder.model.to(dtype=dtype)
     embedder.model.max_seq_length = args.max_seq_length
-    observer = AuditedObserver(observer_path, device=device, length_norm=args.length_norm,
+    observer = HFObserver(observer_path, device=device, length_norm=args.length_norm,
                                max_context_tokens=args.max_context_tokens)
     observer.model.to(dtype=dtype)
     observer.temperature = args.temperature
     preflight = validate_observer(observer)
-    observer.prefix_lengths.clear()
-    observer.score_history.clear()
     return embedder, observer, {
         'embedder': {'repo': args.embed_model, 'revision': args.embed_revision, 'snapshot_path': embed_path,
                      'dtype': str(next(embedder.model.parameters()).dtype), 'device': str(embedder.model.device),

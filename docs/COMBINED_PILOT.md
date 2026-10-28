@@ -55,7 +55,7 @@ for sensitivity experiments, with all other settings held fixed.
 **WildChat's final answer is a proxy, not verified truth.** Automatic REPAIR and
 CORRUPTION describe movement relative to that reference. The target lookup fixes
 the A→B→A case: target A, not the last *distinct* candidate B. These changes are
-in the combined wrapper, without changing `pwmeter/`.
+in combined orchestration; portable cache restoration is implemented in HFObserver.
 
 ## Local execution
 
@@ -138,16 +138,18 @@ pinned snapshots with `local_files_only=True`, using the same file patterns as
 model preparation: JSON, safetensors, text/tokenizer files. Model cards and Git
 metadata are intentionally omitted and not required by the offline completeness
 check. Missing requested model files still cause an error.
-The offline path never silently switches models or revisions. The combined
-observer wrapper restores the KV cache by removing the added token count with
-`crop(-tokens_added)`. This works with both the older absolute-length API and
-the newer negative-count-only API; `pwmeter/` remains unchanged.
+The offline path never silently switches models or revisions. HFObserver
+restores the KV cache with `crop(-tokens_added)`, supporting both older and
+negative-count-only APIs. Combined uses HFObserver directly; its preflight remains.
 
 Real observer preflight compares cached scoring with a short full-forward
 reference at rtol/atol 1e-4, and checks candidate-order invariance. It stops on
 failure. This validates the scoring implementation for a short example, not
-semantic quality. Each run also records output norms, embedding inputs above
-the token cap, and observer prefixes truncated by its context cap.
+semantic quality. Each run records output norms and embedding inputs above the token cap.
+The removed wrapper no longer exports `observer_scores_after_prefix` in
+review.jsonl or `observer_truncation` (prefixes, prefixes_over_limit,
+max_untruncated_length) in run_manifest.json. Probability states and CSV columns
+are unchanged.
 
 ```text
 results/combined/<UTC timestamp>/
@@ -170,7 +172,7 @@ candidates still contain source text.
 The manifest records status, input/preparation checksums, source-file checksums,
 Git commit/dirty flag where available, versions, device/dtype, model revisions,
 IGConfig, exact threshold, probe/chat-template hash, preflight, selected/judged/
-completed hashes, norm/truncation statistics and artifact checksums. The bundle's
+completed hashes, embedding norm/truncation statistics and artifact checksums. The bundle's
 source checksum list preserves provenance even without a `.git` directory.
 Versions are recorded rather than fully locked; numeric outputs can differ
 across hardware/library versions. Model revisions and dialogue selection are fixed.

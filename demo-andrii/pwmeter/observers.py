@@ -116,7 +116,6 @@ class HFObserver(Observer):
         with torch.no_grad():
             ctx = base(input_ids=prompt, use_cache=True)
             past = ctx.past_key_values
-            n_ctx = prompt.shape[1]
             # distribution of the first answer token, shared by all candidates
             first = F.log_softmax(head(ctx.last_hidden_state[:, -1]).float(), dim=-1)[0]
             for k, c in enumerate(cand_ids):
@@ -135,6 +134,6 @@ class HFObserver(Observer):
                     rows = torch.arange(len(c) - 1, device=logp.device)
                     lp += logp[rows, torch.tensor(c[1:], device=logp.device)].sum().item()
                     if hasattr(past, "crop"):
-                        past.crop(n_ctx)
+                        past.crop(-(len(c) - 1))  # remove only added candidate-prefix tokens
                 out[k] = lp / len(c) if self.length_norm == "mean" else lp
         return out

@@ -49,8 +49,9 @@ turns, and judges all/random/top conversations. Full hashes, model revisions,
 IG settings, thresholds, scores and provenance are stored in a new run directory.
 
 See [the pilot guide](../docs/COMBINED_PILOT.md) for local/Colab instructions and
-[the fixed config](../configs/combined_pilot.json). No changes to `pwmeter/` are
-required; orchestration, auditing and target lookup are in `combined_support.py`.
+[the fixed config](../configs/combined_pilot.json). HFObserver in `pwmeter/` now owns portable negative-count cache restoration.
+Orchestration and target lookup remain in `combined_support.py`; the duplicate
+observer wrapper and its raw-score/truncation statistics have been removed.
 
 ```sh
 # From the repository root:

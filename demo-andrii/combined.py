@@ -238,15 +238,12 @@ def run_experiment(args, out_dir, manifest):
     with (out_dir / "review.jsonl").open("w", encoding="utf-8") as review:
         for index, c in enumerate(chosen, 1):
             print(f'judging {index}/{len(chosen)}: {c["id"]}', flush=True)
-            if args.real:
-                observer.score_history.clear()
             df, summ = analyze(c["messages"], c["candidates"], c["z"], observer)
             states = summ.pop("_states")
             review.write(json.dumps({"conversation": c["id"], "language": c["language"],
                                     "target_source": c["target_source"], "target_index": c["z"],
                                     "candidates": [candidate.text for candidate in c["candidates"]],
-                                    "states_after_prefix": [state.tolist() for state in states],
-                                    "observer_scores_after_prefix": observer.score_history if args.real else None},
+                                    "states_after_prefix": [state.tolist() for state in states]},
                                    ensure_ascii=False, allow_nan=False) + "\n")
             review.flush()
             user_idx = [k for k, m in enumerate(c["messages"]) if m["role"] == "user"]
@@ -271,10 +268,6 @@ def run_experiment(args, out_dir, manifest):
     rho = work[["sem_bits", "UIG_bits"]].corr(method="spearman").iloc[0, 1] if len(work) > 2 else float("nan")
     print(f"Spearman(sem_bits, UIG_bits) = {rho:.2f} (rank correlation; a low value alone does not establish complementary axes)")
     manifest["spearman"] = float(rho) if math.isfinite(rho) else None
-    if args.real:
-        manifest["observer_truncation"] = {"prefixes": len(observer.prefix_lengths),
-            "prefixes_over_limit": sum(n > args.max_context_tokens for n in observer.prefix_lengths),
-            "max_untruncated_length": max(observer.prefix_lengths, default=0)}
     if not args.jsonl:
         from pwmeter.metrics import delta_acc
         print("repair - corruption:", delta_acc(init, final))
