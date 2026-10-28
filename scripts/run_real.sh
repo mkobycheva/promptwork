@@ -5,6 +5,7 @@ set -euo pipefail
 
 PYTHON="${PYTHON:-.venv/bin/python}"   # Neural dependencies are in .venv, not .baseline/venv.
 DEVICE="${DEVICE:-mps}"              # mps on this Mac; override with cpu or cuda.
+ONLY="${ONLY:-all}"                  # all or one of the four run names below.
 DOWNLOAD_MODELS="${DOWNLOAD_MODELS:-0}" # 1 = online once; default = cached snapshots only.
 WILDCHAT_INPUT="${WILDCHAT_INPUT:-data/wildchat/wildchat_english_7d6490e4_s0-7_f0.05.jsonl}"
 WILDFEEDBACK_INPUT="${WILDFEEDBACK_INPUT:-data/wildfeedback/wildfeedback_English_33d02fbd_f0.05.jsonl}"
@@ -12,6 +13,17 @@ WILDFEEDBACK_INPUT="${WILDFEEDBACK_INPUT:-data/wildfeedback/wildfeedback_English
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 if [[ "$PYTHON" != /* ]]; then PYTHON="$ROOT/$PYTHON"; fi
+if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
+    echo 'Usage: bash scripts/run_real.sh [RESULT_DIRECTORY]'
+    echo 'Environment: PYTHON=.venv/bin/python DEVICE=mps DOWNLOAD_MODELS=0'
+    echo 'ONLY=all|wildchat_gaussian|wildfeedback_gaussian|wildchat_combined|wildfeedback_combined'
+    echo 'Completed runs are skipped; incomplete outputs are preserved, not overwritten.'
+    exit 0
+fi
+case "$ONLY" in
+    all|wildchat_gaussian|wildfeedback_gaussian|wildchat_combined|wildfeedback_combined) ;;
+    *) echo 'Invalid ONLY run name; see --help.' >&2; exit 2 ;;
+esac
 RUN_DIR="${1:-results/real_runs/$(date -u +%Y%m%dT%H%M%SZ)}"
 mkdir -p "$RUN_DIR"
 RUN_DIR="$(cd "$RUN_DIR" && pwd)"
@@ -70,6 +82,7 @@ trap interrupted INT TERM
 failures=0
 run_one() {
     local name="$1" source="$2"; shift 2
+    if [[ "$ONLY" != all && "$ONLY" != "$name" ]]; then return; fi
     local output="$RUN_DIR/$name" status
     if [[ -e "$output" ]]; then
         if "$PYTHON" scripts/summarize_real.py check "$RUN_DIR" "$name"; then
@@ -104,6 +117,7 @@ run_one wildfeedback_gaussian "$WILDFEEDBACK_INPUT" "$PYTHON" -c "$GAUSSIAN" "$D
 # Define first-200 windows before the existing combined candidate eligibility filter.
 # Prefix files contain public-dataset text and must stay local (results/ is ignored).
 for source in wildchat wildfeedback; do
+    if [[ "$ONLY" != all && "$ONLY" != "${source}_combined" ]]; then continue; fi
     if [[ "$source" == wildchat ]]; then input="$WILDCHAT_INPUT"; else input="$WILDFEEDBACK_INPUT"; fi
     prefix="$RUN_DIR/${source}_first200.jsonl"
     "$PYTHON" - "$input" "$prefix" <<'PY'
