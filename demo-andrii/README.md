@@ -28,7 +28,12 @@ Methods come from *Quantifying Information Gain and Redundancy* (IGT, chain rule
 
 ## Data
 
-Four hand-written test conversations in `data/scenarios.json`: a correction, sycophancy, repetition and a step-by-step puzzle. They are controlled cases with known answers, not real user data. `--wildchat N` loads real WildChat conversations (needs `pip install datasets`), but this hasn't been run yet.
+Four hand-written scenarios (correction, sycophancy, repetition and a puzzle)
+and three Ukrainian toy dialogues live in
+`promptwork/loaders/fixtures/scenarios.json`. They are synthetic, not real user
+data. The demo runs the four scenarios; `--jsonl PATH --limit N` reads prepared
+local conversations through the shared reader, with no dataset download.
+The old unpinned `--wildchat` streaming option has been removed.
 
 ## First results (Qwen2.5-0.5B)
 

@@ -40,11 +40,16 @@ NATS_TO_BITS = 1 / math.log(2)
 
 
 # ------------------------------------------------------------------ 1. load
+from promptwork.loaders.fixtures import load_fixtures
+from importlib.resources import files
+
+
 def load_scenarios():
-    for sc in json.loads((ROOT / "data" / "scenarios.json").read_text()):
-        yield {"id": sc["name"], "language": "", "messages": sc["messages"],
-               "candidates": [Candidate(**c) for c in sc["candidates"]], "z": sc["correct"],
-               "target_source": "scenario_gold"}
+    for sc in load_fixtures():
+        if 'candidates' in sc:
+            yield {"id": sc["id"], "language": sc["language"], "messages": sc["turns"],
+                   "candidates": [Candidate(**c) for c in sc["candidates"]], "z": sc["correct"],
+                   "target_source": "scenario_gold"}
 
 
 # ------------------------------------------------------------------ 2. screen
@@ -174,7 +179,7 @@ def run_experiment(args, out_dir, manifest):
                                   "rule": "eligible rows -> sorted full hash -> Random(seed:language).sample"}
     else:
         convs = list(load_scenarios())
-        input_path = ROOT / "data/scenarios.json"
+        input_path = Path(str(files("promptwork.loaders").joinpath("fixtures/scenarios.json")))
         manifest["input"] = {"path": str(input_path), "sha256": sha256_file(input_path)}
         manifest["selection"] = {"rule": "all scenarios; select ignored", "count": len(convs)}
     if not convs:

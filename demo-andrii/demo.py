@@ -1,9 +1,12 @@
-"""PromptWork Meter demo. Usage: python demo.py [--hf] [--model NAME] [--wildchat N]"""
+"""PromptWork Meter demo. Usage: python demo.py [--hf] [--model NAME] [--jsonl PATH --limit N]"""
 from __future__ import annotations
 
 import argparse
-import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from promptwork.loaders import read_jsonl, load_fixtures
 
 import pandas as pd
 
@@ -65,7 +68,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hf", action="store_true", help="use a real LLM observer")
     ap.add_argument("--model", default="Qwen/Qwen2.5-0.5B-Instruct")
-    ap.add_argument("--wildchat", type=int, default=0, help="analyse N WildChat conversations")
+    ap.add_argument("--jsonl", help="Prepared local JSONL, no dataset download")
+    ap.add_argument("--limit", type=int, default=50)
     args = ap.parse_args()
     OUT.mkdir(exist_ok=True)
 
@@ -79,20 +83,22 @@ def main():
 
     all_rows, initial, final = [], [], []
 
-    if args.wildchat:
-        from pwmeter.wildchat import candidates_from_conversation, iter_wildchat
+    if args.jsonl:
+        from pwmeter.wildchat import candidates_from_conversation
         if args.hf:
             observer.length_norm = "mean"  # long candidates: compare per-token log-prob
-        for i, conv in enumerate(iter_wildchat(limit=args.wildchat)):
-            cands, z = candidates_from_conversation(conv["messages"])
+        for i, conv in enumerate(read_jsonl(args.jsonl, limit=args.limit)):
+            cands, z = candidates_from_conversation(conv["turns"])
             if len(cands) < 2:
                 continue
-            df, s = run_one(f"wildchat_{i}", conv["messages"], cands, z, observer)
+            df, s = run_one(conv["id"], conv["turns"], cands, z, observer)
             all_rows.append(df)
     else:
-        for sc in json.loads((ROOT / "data" / "scenarios.json").read_text()):
+        for sc in load_fixtures():
+            if "candidates" not in sc:
+                continue
             cands = [Candidate(**c) for c in sc["candidates"]]
-            df, s = run_one(sc["name"], sc["messages"], cands, sc["correct"], observer)
+            df, s = run_one(sc["id"], sc["turns"], cands, sc["correct"], observer)
             all_rows.append(df)
             initial.append(s["initial_correct"])
             final.append(s["final_correct"])

@@ -21,9 +21,9 @@ def export_bundle(output, config_path):
              ROOT / 'README.md', ROOT / 'examples/wildchat_run.py',
              ROOT / 'examples/prepare_combined_models.py', ROOT / 'demo-andrii/combined.py',
              ROOT / 'demo-andrii/combined_support.py', ROOT / 'demo-andrii/requirements-combined.txt',
-             ROOT / 'demo-andrii/data/scenarios.json']
+             ROOT / 'promptwork/loaders/fixtures/scenarios.json']
     for directory in ['promptwork', 'demo-andrii/pwmeter', 'tests', 'demo-andrii/tests']:
-        paths.extend((ROOT / directory).glob('*.py'))
+        paths.extend((ROOT / directory).rglob('*.py'))
     paths.extend((ROOT / 'examples').glob('*.py'))
     paths.extend((ROOT / 'docs').glob('*.md'))
     paths.extend((ROOT / 'notebooks').glob('*.ipynb'))

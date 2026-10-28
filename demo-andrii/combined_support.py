@@ -16,7 +16,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from examples.wildchat_run import select_rows
+from promptwork.loaders.reader import read_jsonl
+from promptwork.loaders.selection import select_metadata
 from pwmeter.observers import Candidate, HFObserver
 
 
@@ -60,40 +61,35 @@ def select_jsonl(path, language, n, seed, min_turns=4, max_turns=20, max_chars=3
     """
     if not language or language.strip().casefold() == 'all' or ',' in language:
         raise ValueError('Combined runs require one explicit --language; run languages separately')
-    rows, seen, counts = [], set(), Counter()
-    with open(path, encoding='utf-8') as source:
-        for line in source:
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            conv_hash = row['conversation_hash']
-            if conv_hash in seen:
-                raise ValueError(f'Duplicate conversation_hash: {conv_hash}')
-            seen.add(conv_hash)
-            counts['scanned'] += 1
-            if row['language'].casefold() != language.strip().casefold():
-                continue
-            counts['language_matched'] += 1
-            # Retain original supported messages, including empty turns, so all
-            # semantic runs use the same history and turn numbering.
-            turns = [{'role': turn['role'], 'content': turn['content'] or ''}
-                     for turn in row['turns'] if turn['role'] in ('user', 'assistant')]
-            if not min_turns <= len(row['turns']) <= max_turns:
-                counts['message_filter_rejected'] += 1
-                continue
-            candidates, target = candidates_for_messages(turns, max_chars)
-            if len(candidates) < 2 or not any(t['role'] == 'user' for t in turns):
-                counts['candidate_filter_rejected'] += 1
-                continue
-            rows.append({'conversation_hash': conv_hash, 'language': row['language'], 'turns': turns,
-                         'candidates': candidates, 'z': target})
-    # The message filter was applied against original message count above.
-    chosen, used = select_rows(rows, language, n, 1, seed, 0, sys.maxsize)
-    counts['eligible'] = len(rows)
+    metadata, seen, counts = [], set(), Counter()
+    for row in read_jsonl(path):
+        if row['id'] in seen:
+            raise ValueError(f'Duplicate conversation_hash: {row["id"]}')
+        seen.add(row['id'])
+        counts['scanned'] += 1
+        if row['language'].casefold() != language.strip().casefold():
+            continue
+        counts['language_matched'] += 1
+        if not min_turns <= len(row['turns']) <= max_turns:
+            counts['message_filter_rejected'] += 1
+            continue
+        candidates, target = candidates_for_messages(row['turns'], max_chars)
+        if len(candidates) < 2 or not any(t['role'] == 'user' for t in row['turns']):
+            counts['candidate_filter_rejected'] += 1
+            continue
+        metadata.append({'id': row['id'], 'language': row['language'], 'n_turns': len(row['turns'])})
+    chosen, used = select_metadata(metadata, language, n, 1, seed, 0, sys.maxsize)
+    ids = {row['id'] for row in chosen}
+    found = {row['id']: row for row in read_jsonl(path) if row['id'] in ids}
+    counts['eligible'] = len(metadata)
     counts['selected'] = len(chosen)
-    return [{'id': row['conversation_hash'], 'language': row['language'], 'messages': row['turns'],
-             'candidates': row['candidates'], 'z': row['z'], 'target_source': 'final_assistant_proxy'}
-            for row in chosen], dict(counts), used
+    result = []
+    for item in chosen:
+        row = found[item['id']]
+        candidates, target = candidates_for_messages(row['turns'], max_chars)
+        result.append({'id': row['id'], 'language': row['language'], 'messages': row['turns'],
+                       'candidates': candidates, 'z': target, 'target_source': 'final_assistant_proxy'})
+    return result, dict(counts), used
 
 
 def source_provenance():
