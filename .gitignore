@@ -19,3 +19,9 @@ measuring semantic progress.pdf
 
 # Operating-system and interactive-session files
 .DS_Store
+
+# Read-only dataset audits
+.scratch/
+
+# Refactoring safety net: local environments and golden artifacts
+.baseline/
