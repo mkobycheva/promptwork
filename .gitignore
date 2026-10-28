@@ -10,9 +10,9 @@ build/
 dist/
 
 # Local datasets, experiment outputs, and obsolete scripts
-data/
-results/
-archive/
+/data/
+/results/
+/archive/
 
 # Local reference material
 measuring semantic progress.pdf

@@ -15,7 +15,10 @@ dev = ["pytest>=7"]
 data = ["huggingface_hub", "pyarrow"]
 
 [tool.setuptools.packages.find]
-include = ["promptwork"]
+include = ["promptwork*"]
+
+[tool.setuptools.package-data]
+"promptwork.loaders" = ["fixtures/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
