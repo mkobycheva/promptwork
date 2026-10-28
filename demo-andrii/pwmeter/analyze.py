@@ -37,7 +37,6 @@ def analyze(
     candidates: list[Candidate],
     z_idx: int,
     observer: Observer,
-    ordinal: bool = False,
 ) -> tuple[pd.DataFrame, dict]:
     """Return (per-user-turn table, conversation summary)."""
     # distribution after every prefix of the conversation (index 0 = empty)
@@ -73,7 +72,6 @@ def analyze(
             "UIG_bits": u,                            # toward correct z*
             "KL_shift_bits": M.kl(s1, s0),            # EVINCE: how much user moved model
             "JS_shift": M.js(s0, s1),
-            **({"WD_shift": M.wasserstein_ordinal(s0, s1)} if ordinal else {}),
             "P_correct_after": float(s1[z_idx]),
             "top1_after_user": names[int(np.argmax(s1))],
             "top1_after_model": names[int(np.argmax(s2))],

@@ -158,7 +158,7 @@ judge prompt stub have been removed.
 
 ## Cleanup regression check
 
-Offline checks: **86 tests at the repository root**, **7 in demo-andrii/**.
+Offline checks: **86 tests at the repository root**, **6 in demo-andrii/**.
 The portable cache restore is now in HFObserver; preflight remains enabled.
 The removed audit wrapper's raw score history and observer truncation statistics
 are intentionally absent. This does not remove any CSV column or probability

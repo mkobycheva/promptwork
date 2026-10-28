@@ -34,12 +34,6 @@ def js(p: Sequence[float], q: Sequence[float]) -> float:
     return 0.5 * kl(p, m) + 0.5 * kl(q, m)
 
 
-def wasserstein_ordinal(p: Sequence[float], q: Sequence[float]) -> float:
-    """Earth Mover's Distance for ordered classes (L1 between CDFs)."""
-    p, q = _norm(p), _norm(q)
-    return float(np.abs(np.cumsum(p) - np.cumsum(q)).sum())
-
-
 # ---------------------------------------------------------------- information gain
 def igt(p_before: Sequence[float], p_after: Sequence[float]) -> float:
     """Information gain of one step = H(before) - H(after)."""

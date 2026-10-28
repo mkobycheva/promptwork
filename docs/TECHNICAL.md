@@ -51,7 +51,7 @@ Implemented:
 - Offline tests using random vectors, synthetic dialogues, and synthetic parquet.
 
 The latest offline suites passed **86 tests at the repository root** and
-**7 in `demo-andrii/`**. Both WildChat scripts compiled,
+**6 in `demo-andrii/`**. Both WildChat scripts compiled,
 and the offline toy runner completed. Local artifacts confirm preparation of shard 0 and a real Gaussian-only
 run on ten English dialogues. The pretrained combined pilot has not been run
 as part of these checks; see [the pilot guide](COMBINED_PILOT.md). We have an
@@ -797,7 +797,7 @@ source JSON; the local manifest records this check. Annotation parquet SHA256:
 
 ### Cleanup verification and manual comparison
 
-Both offline suites currently pass: **86 root tests and 7 demo-andrii tests**.
+Both offline suites currently pass: **86 root tests and 6 demo-andrii tests**.
 HFObserver now owns negative-count cache restoration, including the
 negative-only API regression test. There is no second scoring implementation.
 `validate_observer` and its full-forward oracle remain as preflight/test checks.
@@ -807,7 +807,7 @@ Removed JSON fields: `review.jsonl.observer_scores_after_prefix` and
 max_untruncated_length). Candidate probability states, preflight diagnostics,
 embedding statistics and all CSV columns remain. See the
 [pilot regression instructions](COMBINED_PILOT.md#cleanup-regression-check).
-The ordinal API, Wasserstein metric, slow Gaussian reference, toy observers,
+The slow Gaussian reference, toy observers,
 fixtures, compatibility wrappers and active standalone CSV outputs are retained.
 
 Safe command checks (no model loading):

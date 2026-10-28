@@ -94,10 +94,9 @@ one-time model download, not a dataset download.
 - Each conversation needs candidate answers and a known correct one.
 - Thresholds are untuned.
 
-Offline verification: 7 tests in `demo-andrii/tests`, plus 86 root tests. The
+Offline verification: 6 tests in `demo-andrii/tests`, plus 86 root tests. The
 negative-only cache API test now exercises HFObserver directly. The obsolete
 Colab notebook/exporter are removed. The two candidate builders are retained:
 standalone targets the last distinct reply, while combined targets the actual
-last reply (these differ on A/B/A). Optional ordinal metrics and extra standalone
-CSV diagnostics remain part of the API/output contract. Real regression commands
+last reply (these differ on A/B/A). Extra standalone CSV diagnostics remain part of the API/output contract. Real regression commands
 are in the [pilot guide](../docs/COMBINED_PILOT.md#cleanup-regression-check).

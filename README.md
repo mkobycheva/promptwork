@@ -28,7 +28,7 @@ roadmap, see the [technical guide](docs/TECHNICAL.md).
 The Gaussian-only workflow has a recorded real WildChat run on 10 English
 dialogues. The combined pilot supports local CPU/GPU execution;
 existing real outputs need regression comparison and manual evaluation. The latest offline suites passed
-**86 tests at the repository root** and **7 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
+**86 tests at the repository root** and **6 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
 
 ## Install
 

@@ -34,7 +34,3 @@ def test_repair_corruption_and_ties():
 def test_twr_repetition():
     t = M.token_waste_ratio("the deadline is on friday", ["the deadline is on friday"])
     assert t["repeat_ratio"] == 1.0
-
-
-def test_wasserstein_ordinal():
-    assert abs(M.wasserstein_ordinal([1, 0, 0], [0, 0, 1]) - 2.0) < 1e-6
