@@ -50,7 +50,8 @@ Implemented:
 - Local, deterministic per-language selection and seven-config scoring.
 - Offline tests using random vectors, synthetic dialogues, and synthetic parquet.
 
-The latest root suite passed **80 tests**. Both WildChat scripts compiled,
+The latest offline suites passed **80 tests at the repository root** and
+**7 in `demo-andrii/`**. Both WildChat scripts compiled,
 and the offline toy runner completed. Local artifacts confirm preparation of shard 0 and a real Gaussian-only
 run on ten English dialogues. The pretrained combined pilot has not been run
 as part of these checks; see [the pilot guide](COMBINED_PILOT.md). We have an

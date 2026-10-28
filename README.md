@@ -27,8 +27,8 @@ roadmap, see the [technical guide](docs/TECHNICAL.md).
 
 The Gaussian-only workflow has a recorded real WildChat run on 10 English
 dialogues. The combined pilot is prepared for local or Colab GPU execution;
-its pretrained-model run still needs validation. The latest root suite passed
-**80 offline tests**. Semantic effectiveness has not yet been established.
+its pretrained-model run still needs validation. The latest offline suites passed
+**80 tests at the repository root** and **7 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
 
 ## Install
 
