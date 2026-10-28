@@ -71,7 +71,6 @@ class HFObserver(Observer):
         probe: str = PROBE_EN,
         length_norm: str = "sum",   # "sum" or "mean" log-prob over candidate tokens
         max_context_tokens: int = 3000,
-        batch_size: int = 8,  # unused, kept for compatibility
     ):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -90,7 +89,6 @@ class HFObserver(Observer):
         self.probe = probe
         self.length_norm = length_norm
         self.max_context_tokens = max_context_tokens
-        self.batch_size = batch_size
 
     def _prompt_ids(self, messages: list[Message]) -> list[int]:
         msgs = [{"role": m["role"], "content": m["content"]} for m in messages]
