@@ -188,6 +188,6 @@ Use this to find implementation/data problems, not to calibrate thresholds on
 an arbitrarily favourable example.
 
 Once the pilot works, compare sum/mean or stronger observers on the **same**
-selected hashes. Only afterwards remove duplicate streaming/baseline runners
-and the unused judge stub. The unused calibration helpers and their scikit-learn
-dependency have been removed.
+selected hashes. Only afterwards remove duplicate streaming/baseline runners.
+The unused calibration helpers, their scikit-learn dependency, and the unused
+judge prompt stub have been removed.
