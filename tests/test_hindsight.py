@@ -302,3 +302,24 @@ def test_cluster_bootstrap_conversation_weights_and_determinism():
     assert module.cluster_bootstrap([],[])['n_conversations'] == 0
     with pytest.raises(ValueError):
         module.cluster_bootstrap([float('nan')],['a'])
+
+
+@pytest.mark.parametrize('x,y,expected', [([1,2,3,4],[4,1,3,2],-.4),
+                                         ([1,1,2],[1,2,3],math.sqrt(3)/2)])
+def test_numpy_spearman_hand_computed(x,y,expected):
+    module = load_summarizer()
+    assert module.spearman(x,y) == pytest.approx(expected)
+    assert module.spearman([1,1],[1,2]) is None
+    assert module.spearman([1],[2]) is None
+    assert module.spearman([],[]) is None
+    with pytest.raises(ValueError):
+        module.spearman([1],[1,2])
+
+
+def test_length_correlations_use_matching_available_rows():
+    rows=[{'specificity':s,'n_tokens':n,'base_nll_mean':b} for s,n,b in
+          [(1,10,4),(2,20,3),(3,30,2),(None,40,1)]]
+    result=load_summarizer().length_correlations(rows)
+    assert result['n_tokens']['rho'] == pytest.approx(1)
+    assert result['base_nll_mean']['rho'] == pytest.approx(-1)
+    assert result['n_tokens']['n'] == result['base_nll_mean']['n'] == 3

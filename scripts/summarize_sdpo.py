@@ -105,6 +105,45 @@ def uncertainty_stats(rows):
         'share specificity > 0': cluster_bootstrap(values, ids, positive_share=True)}
 
 
+def average_ranks(values):
+    """One-based average ranks for ties, implemented with NumPy only."""
+    values = np.asarray(values, dtype=np.float64)
+    if values.ndim != 1 or not np.isfinite(values).all():
+        raise ValueError('Ranks require a finite one-dimensional array')
+    order = np.argsort(values, kind='mergesort')
+    ranks = np.empty(len(values), dtype=np.float64)
+    start = 0
+    while start < len(values):
+        end = start + 1
+        while end < len(values) and values[order[end]] == values[order[start]]:
+            end += 1
+        ranks[order[start:end]] = (start + 1 + end) / 2
+        start = end
+    return ranks
+
+
+def spearman(x, y):
+    """Undefined for fewer than two pairs or constant ranks; do not invent zero."""
+    x, y = average_ranks(x), average_ranks(y)
+    if x.shape != y.shape:
+        raise ValueError('Rank correlation requires matching pairs')
+    if len(x) < 2:
+        return None
+    x, y = x - x.mean(), y - y.mean()
+    scale = float(np.linalg.norm(x) * np.linalg.norm(y))
+    return float(np.clip(np.dot(x, y) / scale, -1., 1.)) if scale else None
+
+
+def length_correlations(rows):
+    result = {}
+    for column in ('n_tokens', 'base_nll_mean'):
+        paired = [(float(r['specificity']), float(r[column])) for r in rows
+                  if r.get('specificity') not in (None, '') and r.get(column) not in (None, '')]
+        result[column] = {'n': len(paired), 'rho': spearman(
+            [p[0] for p in paired], [p[1] for p in paired])}
+    return result
+
+
 def summarize(directory):
     root = Path(directory)
     lines = ['# Hindsight measurement summary', '',
@@ -172,6 +211,10 @@ def summarize(directory):
                     reliability = 'UNRELIABLE (<30 conversations)' if interval['unreliable'] else '>=30 conversations'
                     lines.append(f"| {label} | {interval['estimate']:.6f} | "
                                  f"[{interval['lower']:.6f}, {interval['upper']:.6f}] | {n} | {reliability} |")
+            for column, correlation in length_correlations(rows).items():
+                rho = correlation['rho']
+                value = f'{rho:.6f}' if rho is not None else 'undefined (too few pairs or constant ranks)'
+                lines += ['', f"Spearman(specificity, {column}) = {value}; paired n={correlation['n']}."]
             truncation = truncation_stats(rows)
             lines += ['', f"Prompt-truncated share: {truncation['prompt_share']:.4f}; "
                       f"response-truncated share: {truncation['response_share']:.4f}; "
