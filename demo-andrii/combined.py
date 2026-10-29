@@ -89,12 +89,12 @@ COMBINED_LABELS = tuple(sorted(('TASK','REPAIR','CORRUPTION','INFORMATIVE','REST
 
 def _scatter_groups(ax, d, x, y, colors=None):
     for lab, g in d.groupby("combined_label"):
-        kwargs = {}
-        if colors is not None:
-            color = colors[lab]
-            kwargs = {'facecolors':['none' if pd.notna(v) and bool(v) else color for v in g['hs_truncated']],
-                      'edgecolors':[color]*len(g)}
-        ax.scatter(g[x], g[y], label=lab, s=45, alpha=.8, **kwargs)
+        if colors is None:
+            ax.scatter(g[x], g[y], label=lab, s=45, alpha=.8)
+        else:
+            color = (*colors[lab][:3], .8)
+            faces = [(0.,0.,0.,0.) if pd.notna(v) and bool(v) else color for v in g['hs_truncated']]
+            ax.scatter(g[x], g[y], label=lab, s=45, facecolors=faces, edgecolors=[color]*len(g))
 
 
 def _quadrant_panel(ax, d, sem_low, colors=None):
@@ -311,7 +311,8 @@ def run_experiment(args, out_dir, manifest):
             rows.append(df[COLUMNS])
             init.append(summ["initial_correct"])
             final.append(summ["final_correct"])
-            pd.concat(rows, ignore_index=True).to_csv(out_dir / "combined_turns.csv", index=False)
+            if not args.hindsight:
+                pd.concat(rows, ignore_index=True).to_csv(out_dir / "combined_turns.csv", index=False)
             manifest["completed_hashes"] = [entry["id"] for entry in chosen[:index]]
             write_json(out_dir / "run_manifest.json", manifest)
     df = pd.concat(rows, ignore_index=True)
@@ -320,7 +321,6 @@ def run_experiment(args, out_dir, manifest):
         for j, name in enumerate(HS_COLUMNS):
             df[name] = [values.get((str(row.conversation),int(row.turn)),[None]*len(HS_COLUMNS))[j]
                         for row in df.itertuples()]
-        df.to_csv(out_dir / "combined_turns.csv", index=False)
         hs_info['summary'] = hindsight_summary(df)
         models = manifest['models']
         hs_info['runtime'] = {'dtype':args.dtype if args.real else 'fake',
@@ -330,6 +330,7 @@ def run_experiment(args, out_dir, manifest):
             'observer_model_path':models.get('observer',{}).get('snapshot_path') if args.real else None,
             'embedding_model_path':models.get('embedder',{}).get('snapshot_path') if args.real else None}
         manifest['hindsight'] = hs_info
+        write_json(out_dir / 'run_manifest.json', manifest)
         print('Hindsight summary: ' + json.dumps(hs_info['summary'],allow_nan=False))
     with pd.option_context("display.width", 220, "display.max_colwidth", 50,
                            "display.float_format", "{:.2f}".format):
@@ -345,6 +346,9 @@ def run_experiment(args, out_dir, manifest):
     plot(df, sem_low, out_dir)
     if args.hindsight:
         plot_three_axes(df, sem_low, out_dir)
+        temporary = out_dir / "combined_turns.tmp"
+        df.to_csv(temporary, index=False)
+        temporary.replace(out_dir / "combined_turns.csv")
     manifest["artifacts_sha256"] = {p.name: sha256_file(p) for p in out_dir.iterdir()
                                     if p.is_file() and p.name not in ("run_manifest.json", "run.log")}
     print(f"saved to {out_dir}")
@@ -381,7 +385,8 @@ def main():
         manifest["status"] = "completed"
     except Exception as exc:
         manifest["status"] = "failed"
-        safe = str(exc) if isinstance(exc, NonFiniteScores) else type(exc).__name__
+        safe = (f'Invalid log probabilities for conversation {exc.conversation_id}'
+                if hasattr(exc, 'conversation_id') else type(exc).__name__)
         manifest["error"] = {"type": type(exc).__name__, "message": safe if args.no_text else str(exc)}
         (out_dir / "error.txt").write_text(safe if args.no_text else traceback.format_exc(), encoding="utf-8")
         if args.no_text:

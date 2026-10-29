@@ -208,7 +208,7 @@ def prepare(interaction, tokenizer, max_prompt_tokens=2048, max_response_tokens=
     return Prepared(base, hindsight, first, b, h, r)
 
 
-def batched_logprobs(backend, prompts, responses, batch_size=4):
+def batched_logprobs(backend, prompts, responses, batch_size=4, *, conversation_ids=None):
     """Sort requests by length and restore caller order; generic backends may loop."""
     if batch_size < 1 or len(prompts) != len(responses):
         raise ValueError('Invalid batch size or request lengths')
@@ -224,7 +224,11 @@ def batched_logprobs(backend, prompts, responses, batch_size=4):
         for i, value in zip(indices, values):
             value = np.asarray(value, dtype=np.float64)
             if value.shape != (len(responses[i]),) or not np.isfinite(value).all():
-                raise ValueError('Backend returned invalid log probabilities')
+                error = ValueError('Backend returned invalid log probabilities' +
+                    (f' for conversation {conversation_ids[i]}' if conversation_ids is not None else ''))
+                if conversation_ids is not None:
+                    error.conversation_id = conversation_ids[i]
+                raise error
             result[i] = value
     return result
 
@@ -254,8 +258,9 @@ def score_interactions(interactions: list[Interaction], backend: Backend, *, tau
     prepared = [prepare(i, backend.tokenizer, max_prompt_tokens, max_response_tokens, append_eos)
                 for i in interactions]
     responses = [p.response for p in prepared]
-    base = batched_logprobs(backend, [p.base_prompt for p in prepared], responses, batch_size)
-    hindsight = batched_logprobs(backend, [p.hindsight_prompt for p in prepared], responses, batch_size)
+    ids = [item.id for item in interactions]
+    base = batched_logprobs(backend, [p.base_prompt for p in prepared], responses, batch_size, conversation_ids=ids)
+    hindsight = batched_logprobs(backend, [p.hindsight_prompt for p in prepared], responses, batch_size, conversation_ids=ids)
     partners = null_partners(interactions, seed) if null_control else [None] * len(interactions)
     null, null_removed = {}, 0
     indices = [i for i, j in enumerate(partners) if j is not None]
@@ -266,7 +271,8 @@ def score_interactions(interactions: list[Interaction], backend: Backend, *, tau
                                    interactions[partners[i]].followup, max_prompt_tokens)
             prompts.append(p)
             null_removed += bool(removed)
-        values = batched_logprobs(backend, prompts, [responses[i] for i in indices], batch_size)
+        values = batched_logprobs(backend, prompts, [responses[i] for i in indices], batch_size,
+                                  conversation_ids=[ids[i] for i in indices])
         null = dict(zip(indices, values))
     rows, advantages = [], []
     for i, (item, p) in enumerate(zip(interactions, prepared)):

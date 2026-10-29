@@ -270,3 +270,80 @@ def test_hindsight_figure_and_columns(monkeypatch,tmp_path):
     for name in ['quadrants.png','three_axes.png']:
         assert (out/name).read_bytes().startswith(b'\x89PNG')
     assert combined.COMBINED_LABELS==tuple(sorted(set(combined.COMBINED_LABELS)))
+
+
+def test_judged_only_hindsight_alignment_and_privacy(monkeypatch,tmp_path,capsys):
+    source=tmp_path/'input.jsonl';original=write_input(source)
+    for row in original:row['turns'][1]['content']='Z'*600
+    source.write_text(''.join(json.dumps(r)+'\n' for r in original))
+    judged=[];checked=combined.checked_analyze
+    def observe(messages,candidates,target,observer,identifier):
+        judged.append(identifier)
+        return checked(messages,candidates,target,observer,identifier)
+    monkeypatch.setattr(combined,'checked_analyze',observe)
+    score=combined.hindsight_for_judged
+    def measured(conversations,*args):
+        assert [c['id'] for c in conversations]==judged
+        return score(conversations,*args)
+    monkeypatch.setattr(combined,'hindsight_for_judged',measured)
+    out=tmp_path/'run'
+    invoke(monkeypatch,['--jsonl',str(source),'--language','English','--limit','5',
+        '--select','top','--screen-top','2','--hindsight','--no-text','--run-dir',str(out)])
+    import pandas as pd
+    df=pd.read_csv(out/'combined_turns.csv')
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert set(df['conversation'])==set(judged) and len(judged)==2
+    assert len(df)==4 and df.loc[df['turn']==1,'hs_n_tokens'].isna().all()
+    later=df[df['turn']==2]
+    assert (later['hs_n_tokens']==512).all() and later['hs_truncated'].all()
+    assert manifest['hindsight']['summary']['turns_with_hindsight']==2
+    assert manifest['hindsight']['summary']['turns_without_hindsight']==2
+    output=capsys.readouterr().out
+    text=(out/'combined_turns.csv').read_text()
+    for row in original:
+        for turn in row['turns']:
+            if turn['role']=='user':assert turn['content'] not in output and turn['content'] not in text
+    assert 'Conversations: eligible=' in output
+    assert 'question apple pear' not in (out/'run.log').read_text()
+
+
+def test_hindsight_nonfinite_guard_names_conversation(monkeypatch):
+    import promptwork.hindsight as hs
+    class Invalid(hs.FakeBackend):
+        def batch_token_logprobs(self,prompts,responses):
+            return [np.full(len(r),np.nan) for r in responses]
+    monkeypatch.setattr(hs,'FakeBackend',Invalid)
+    c={'id':'synthetic-id','language':'English','messages':[{'role':r,'content':v}
+       for r,v in [('user','u0'),('assistant','a0'),('user','u1')]]}
+    with pytest.raises(ValueError,match='synthetic-id'):
+        support.hindsight_for_judged([c],None,False,42)
+
+
+def test_three_axes_hollow_marker_encoding():
+    import matplotlib.pyplot as plt
+    import pandas as pd
+    frame=pd.DataFrame({'sem_bits':[1,2],'UIG_bits':[0,1],'combined_label':['REPAIR']*2,
+                        'hs_truncated':[True,False]})
+    fig,ax=plt.subplots()
+    combined._scatter_groups(ax,frame,'sem_bits','UIG_bits',{'REPAIR':(1.,0.,0.,1.)})
+    colors=ax.collections[0].get_facecolors()
+    assert colors[0,3]==0 and colors[1,3]>.0
+    plt.close(fig)
+
+
+def test_colab_cells_are_plain_and_output_free():
+    import ast
+    notebook=json.loads((ROOT/'colab/combined.ipynb').read_text())
+    for cell in notebook['cells']:
+        assert cell['cell_type']=='code' and cell['execution_count'] is None and not cell['outputs']
+        ast.parse(''.join(cell['source']))
+    setup=''.join(notebook['cells'][0]['source'])
+    values={n.targets[0].id:ast.literal_eval(n.value) for n in ast.parse(setup).body
+            if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name)
+            and n.targets[0].id in ('LIMIT','SELECT','TOP','SEED')}
+    assert values=={'LIMIT':200,'SELECT':'top','TOP':20,'SEED':42}
+    run=''.join(notebook['cells'][4]['source'])
+    assert 'islice(src, 200)' in run
+    assert all(flag in run for flag in ['--hindsight','--no-text','--select','--screen-top','--seed'])
+    view=''.join(notebook['cells'][5]['source'])
+    assert 'read_csv' not in view and 'review.jsonl' not in view and 'selected_dialogues' not in view
