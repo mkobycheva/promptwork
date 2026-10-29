@@ -178,7 +178,7 @@ def summarize(directory):
         if path.exists():
             with path.open(newline='', encoding='utf-8') as source:
                 for row in csv.DictReader(source):
-                    if row['source'] not in ('wildchat', 'wildfeedback', 'fixture'):
+                    if row['source'] not in ('wildchat', 'wildfeedback', 'wildfeedback-curated', 'fixture'):
                         raise ValueError('Unknown source label')
                     groups[row['source']].append(row)
                     source_ids[row['source']].add(row['id'])

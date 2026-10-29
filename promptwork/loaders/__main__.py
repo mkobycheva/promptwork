@@ -210,14 +210,16 @@ def main():
             from .wildchat import main as prepare
         elif source == 'wildfeedback':
             from .wildfeedback import main as prepare
+        elif source == 'wildfeedback-curated':
+            from .wildfeedback_curated import main as prepare
         else:
-            raise SystemExit('Source must be wildchat or wildfeedback')
+            raise SystemExit('Source must be wildchat, wildfeedback or wildfeedback-curated')
         prepare(sys.argv[3:])
     elif len(sys.argv) >= 2 and sys.argv[1] == 'score':
         del sys.argv[1]
         gaussian_main()
     else:
-        raise SystemExit('Usage: python -m promptwork.loaders prepare {wildchat|wildfeedback} [flags] or score [flags]')
+        raise SystemExit('Usage: python -m promptwork.loaders prepare {wildchat|wildfeedback|wildfeedback-curated} [flags] or score [flags]')
 
 
 if __name__ == '__main__':

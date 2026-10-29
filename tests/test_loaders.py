@@ -118,3 +118,36 @@ def test_feedback_download_gate_and_exact_pin(monkeypatch,tmp_path,capsys):
     assert all(c['revision']==wf.REVISION for c in calls)
     assert calls[1]['allow_patterns']==[wf.FILE]
     assert '565097030 bytes' in capsys.readouterr().out
+
+
+def test_curated_context_filters_and_interaction_count(tmp_path,monkeypatch):
+    from promptwork.loaders import wildfeedback_curated as curated
+    def history(roles):
+        return [{'from':r,'value':str(i)} for i,r in enumerate(roles)]
+    good=history(['human','gpt','human','gpt','human','gpt','human'])
+    leading=history(['gpt','human','gpt','human'])
+    short=history(['human','gpt'])
+    long=history(['human','gpt','human']);long[0]['value']='x'*100001
+    assistant=history(['human','gpt','human']);assistant[1]['value']='x'*4097
+    no_pair=history(['human','human','human'])
+    cleaned=[{'from':'system','value':'synthetic'},{'from':'human','value':' '},*leading]
+    rows=[{'conversations':h,'chosen':{'value':'unused'},'rejected':{'value':'unused'}}
+          for h in [good,leading,short,long,assistant,no_pair,cleaned]]
+    path=tmp_path/'curated.parquet';pq.write_table(pa.Table.from_pylist(rows),path,row_group_size=2)
+    original=pq.ParquetFile
+    class Checked:
+        def __init__(self,path):self.base=original(path)
+        def iter_batches(self,**kwargs):
+            assert kwargs['columns']==['conversations']
+            yield from self.base.iter_batches(**kwargs)
+    monkeypatch.setattr(pq,'ParquetFile',Checked)
+    output,manifest=curated.prepare_file(path,tmp_path/'output')
+    assert manifest['dialogues_written']==2
+    assert manifest['counts']['interactions_written']==4
+    assert manifest['counts']['after_min_messages']==6
+    assert manifest['counts']['after_total_characters']==5
+    assert manifest['counts']['after_assistant_characters']==4
+    assert manifest['counts']['after_interaction_filter']==3
+    loaded=list(read_jsonl(output));assert all(r['source']=='wildfeedback-curated' for r in loaded)
+    assert manifest['input_sha256']==curated.sha256_file(path)
+    with pytest.raises(FileExistsError):curated.prepare_file(path,tmp_path/'output')

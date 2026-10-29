@@ -17,7 +17,7 @@ class _ConversationOptional(TypedDict, total=False):
 
 class Conversation(_ConversationOptional):
     id: str
-    source: Literal['wildchat', 'wildfeedback', 'fixture']
+    source: Literal['wildchat', 'wildfeedback', 'wildfeedback-curated', 'fixture']
     language: str
     turns: list[Turn]
 
@@ -32,7 +32,7 @@ def from_disk(row: dict) -> Conversation:
     if not row['conversation_hash']:
         raise ValueError('conversation_hash must not be empty')
     source = row.get('source', 'wildchat')
-    if source not in ('wildchat', 'wildfeedback', 'fixture'):
+    if source not in ('wildchat', 'wildfeedback', 'wildfeedback-curated', 'fixture'):
         raise ValueError('invalid source')
     if not isinstance(row.get('turns'), list):
         raise ValueError('turns must be a list')
