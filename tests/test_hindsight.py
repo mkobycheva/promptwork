@@ -323,3 +323,24 @@ def test_length_correlations_use_matching_available_rows():
     assert result['n_tokens']['rho'] == pytest.approx(1)
     assert result['base_nll_mean']['rho'] == pytest.approx(-1)
     assert result['n_tokens']['n'] == result['base_nll_mean']['n'] == 3
+
+
+@pytest.mark.parametrize('raises', [False,True])
+def test_failed_preflight_is_persisted_and_stops_cli(monkeypatch,tmp_path,raises):
+    class BadBatch(FakeBackend):
+        def batch_token_logprobs(self,prompts,responses):
+            if raises:
+                raise ValueError('Synthetic backend failure')
+            values=super().batch_token_logprobs(prompts,responses)
+            return [a + (.5 if len(prompts)>1 else 0) for a in values]
+    monkeypatch.setattr(cli,'HFBackend',lambda **kw: BadBatch())
+    source=input_file(tmp_path/'input.jsonl');out=tmp_path/'run';model=tmp_path/'model';model.mkdir()
+    args=['--input',str(source),'--model',str(model),'--run-dir',str(out),'--preflight']
+    with pytest.raises(RuntimeError,match='preflight'):
+        cli.main(args)
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['status']=='failed' and manifest['preflight_requested']
+    assert manifest['preflight']['passed'] is False
+    assert manifest['preflight']['max_abs_difference']==(None if raises else .5)
+    assert not (out/'hindsight_interactions.csv').exists()
+    assert manifest['preflight']['rtol']==manifest['preflight']['atol']==1e-4

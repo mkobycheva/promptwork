@@ -158,6 +158,14 @@ def summarize(directory):
         found = True
         manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         lines += [f'## {name}', '', f'Status: {manifest.get("status", "unknown")}.']
+        outcome = manifest.get('preflight')
+        if outcome is None:
+            lines.append('Preflight: not run.')
+        else:
+            label = 'PASSED' if outcome.get('passed') is True else 'FAILED'
+            difference = outcome.get('max_abs_difference')
+            value = f'{difference:.8g}' if isinstance(difference,(int,float)) and math.isfinite(difference) else 'unavailable'
+            lines.append(f'Preflight: {label}; max abs difference (batched vs one-by-one): {value}.')
         wall = manifest.get('wall_seconds')
         if isinstance(wall, (int, float)):
             lines.append(f'Wall time: {wall:.2f} seconds.')

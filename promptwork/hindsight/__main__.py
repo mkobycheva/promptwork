@@ -104,6 +104,7 @@ def main(argv=None):
                         'mean_abs_A_null': 'mean(abs(null_logp - base_logp)), nats',
                         'frac_abs_gt_tau_null': 'mean(abs(null_logp - base_logp) > tau), dimensionless',
                         'specificity': 'mean_abs_A - mean_abs_A_null, nats'}},
+                'preflight_requested': args.preflight, 'preflight': None,
                 'null_control': args.null_control, 'git_commit': git_commit, 'versions': _versions(),
                 'selection': {'languages': args.languages, 'n_per_language': args.n_per_language,
                               'top_languages': 5, 'min_turns': 4, 'max_turns': 20},
@@ -123,13 +124,16 @@ def main(argv=None):
             f'{c["id"]}\t{c["language"]}\n' for c in conversations), encoding='utf-8')
         interactions = extract_interactions(conversations, args.k_messages)
         manifest['n_interactions'] = len(interactions)
-        if interactions:
+        if interactions or args.preflight:
             backend = HFBackend(model_path=str(model), device=args.device, seed=args.seed)
             manifest['device'] = getattr(backend, 'device', 'fake')
             manifest['model_dtype'] = getattr(backend, 'model_dtype', 'float32' if hasattr(backend, 'model') else 'fake')
             manifest['tokenizer_chat_template_sha256'] = hashlib.sha256(
                 (getattr(backend.tokenizer, 'chat_template', '') or '').encode()).hexdigest()
             manifest['preflight'] = preflight(backend, args.batch_size) if args.preflight else None
+            _write_manifest(manifest_path, manifest)
+            if args.preflight and not manifest['preflight']['passed']:
+                raise RuntimeError('Hindsight preflight did not pass')
             rows, arrays, diagnostics = score_interactions(interactions, backend, tau=args.tau,
                 max_prompt_tokens=args.max_prompt_tokens, max_response_tokens=args.max_response_tokens,
                 append_eos=args.append_eos, batch_size=args.batch_size,
@@ -157,6 +161,9 @@ def main(argv=None):
         manifest['status'] = 'completed'
         print(f'Hindsight: conversations={len(conversations)} interactions={len(rows)}; status=completed')
     except Exception as exc:
+        if args.preflight and manifest.get('preflight') is None:
+            manifest['preflight'] = {'passed': False, 'max_abs_difference': None,
+                                     'rtol': 1e-4, 'atol': 1e-4, 'error_type': type(exc).__name__}
         manifest.update(status='failed', error_type=type(exc).__name__)
         raise
     finally:

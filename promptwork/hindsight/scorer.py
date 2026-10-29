@@ -221,18 +221,21 @@ def batched_logprobs(backend, prompts, responses, batch_size=4):
 
 
 def preflight(backend, batch_size=4):
-    """Synthetic unequal lengths check batched vs individual response likelihoods."""
-    tok = backend.tokenizer
-    requests = [([{'role': 'user', 'content': 'Synthetic ' + 'x' * i}], 'Z' * (i + 1))
-                for i in (1, 3, 7)]
-    prompts = [prompt_ids(tok, h, None, 256)[0] for h, y in requests]
-    responses = [response_ids(tok, y, True, 64)[0] for h, y in requests]
-    batch = batched_logprobs(backend, prompts, responses, max(2, batch_size))
-    single = batched_logprobs(backend, prompts, responses, 1)
-    for a, b in zip(batch, single):
-        np.testing.assert_allclose(a, b, rtol=1e-4, atol=1e-4)
-    return {'passed': True, 'rtol': 1e-4, 'atol': 1e-4,
-            'max_abs_difference': max(float(np.max(np.abs(a - b))) for a, b in zip(batch, single))}
+    """Return a serializable outcome, including failed or uncomputable comparisons."""
+    result = {'passed': False, 'rtol': 1e-4, 'atol': 1e-4, 'max_abs_difference': None}
+    try:
+        tok = backend.tokenizer
+        requests = [([{'role': 'user', 'content': 'Synthetic ' + 'x' * i}], 'Z' * (i + 1))
+                    for i in (1, 3, 7)]
+        prompts = [prompt_ids(tok, h, None, 256)[0] for h, y in requests]
+        responses = [response_ids(tok, y, True, 64)[0] for h, y in requests]
+        batch = batched_logprobs(backend, prompts, responses, max(2, batch_size))
+        single = batched_logprobs(backend, prompts, responses, 1)
+        result['max_abs_difference'] = max(float(np.max(np.abs(a - b))) for a,b in zip(batch,single))
+        result['passed'] = all(np.allclose(a,b,rtol=1e-4,atol=1e-4) for a,b in zip(batch,single))
+    except Exception as error:
+        result['error_type'] = type(error).__name__  # Never echo inputs/token strings.
+    return result
 
 
 def score_interactions(interactions: list[Interaction], backend: Backend, *, tau=.1,

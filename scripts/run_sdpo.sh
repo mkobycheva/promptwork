@@ -107,6 +107,22 @@ PY
         job_pid=$!
         if wait "$job_pid"; then status=0; else status=$?; fi
         job_pid=''
+        if [[ "$status" == 0 && "$SMOKE" == 1 ]]; then
+            if ! "$PYTHON" - "$output/run_manifest.json" <<'PY_CHECK'
+import json,math,sys
+try:
+    outcome=json.load(open(sys.argv[1])).get('preflight') or {}
+    difference=outcome.get('max_abs_difference')
+    valid=outcome.get('passed') is True and isinstance(difference,(int,float)) and math.isfinite(difference)
+except Exception:
+    valid=False
+raise SystemExit(0 if valid else 1)
+PY_CHECK
+            then
+                status=1
+                echo 'SMOKE preflight was not confirmed as passed.' >> "$RUN_DIR/$name.stderr.log"
+            fi
+        fi
         echo "END $name: exit=$status"
         "$PYTHON" scripts/summarize_sdpo.py "$RUN_DIR"
         if [[ "$status" != 0 ]]; then exit "$status"; fi
