@@ -22,6 +22,7 @@ METRICS = ['n_tokens', 'log_ratio_sum', 'mean_A', 'mean_abs_A', 'sum_pos', 'sum_
            'mean_A_bits', 'mean_abs_A_bits']
 FIELDS = ['id', 'source', 'language', 'msg_index', 'user_turn_no', *METRICS,
           'n_truncated', 'prompt_truncated', 'response_truncated']
+NULL_FIELDS = ['mean_A_null', 'mean_abs_A_null', 'frac_abs_gt_tau_null', 'specificity']
 OWN_OUTPUTS = ['selected_hashes.txt', 'hindsight_interactions.csv', 'run_manifest.json', 'advantages.npz']
 
 
@@ -98,6 +99,11 @@ def main(argv=None):
                 'hindsight_template': HINDSIGHT_TEMPLATE, 'k_messages': args.k_messages, 'tau': args.tau,
                 'max_prompt_tokens': args.max_prompt_tokens, 'max_response_tokens': args.max_response_tokens,
                 'batch_size': args.batch_size, 'append_eos': args.append_eos, 'seed': args.seed,
+                'csv_schema': {'version': 2, 'columns': FIELDS + (NULL_FIELDS if args.null_control else []),
+                    'null_definitions': {'mean_A_null': 'mean(null_logp - base_logp), nats',
+                        'mean_abs_A_null': 'mean(abs(null_logp - base_logp)), nats',
+                        'frac_abs_gt_tau_null': 'mean(abs(null_logp - base_logp) > tau), dimensionless',
+                        'specificity': 'mean_abs_A - mean_abs_A_null, nats'}},
                 'null_control': args.null_control, 'git_commit': git_commit, 'versions': _versions(),
                 'selection': {'languages': args.languages, 'n_per_language': args.n_per_language,
                               'top_languages': 5, 'min_turns': 4, 'max_turns': 20},
@@ -133,7 +139,7 @@ def main(argv=None):
             diagnostics = {'null_unavailable': 0, 'null_prompt_truncated_interactions': 0}
             manifest['preflight'] = None
             manifest['model_not_loaded'] = 'no eligible interactions'
-        fields = FIELDS + (['mean_abs_A_null', 'specificity'] if args.null_control else [])
+        fields = FIELDS + (NULL_FIELDS if args.null_control else [])
         with (out / 'hindsight_interactions.csv').open('w', newline='', encoding='utf-8') as target:
             writer = csv.DictWriter(target, fieldnames=fields)
             writer.writeheader()

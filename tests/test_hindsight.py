@@ -193,7 +193,7 @@ def test_cli_artifacts_sampler_force_no_text(monkeypatch, tmp_path):
     assert cli.main(args) == 0
     with (out/'hindsight_interactions.csv').open() as f:
         reader = csv.DictReader(f);rows=list(reader)
-        assert reader.fieldnames == cli.FIELDS + ['mean_abs_A_null','specificity']
+        assert reader.fieldnames == cli.FIELDS + cli.NULL_FIELDS
     assert len(rows) == 10 and all(int(r['msg_index']) in (2,4) for r in rows)
     assert not any(k in rows[0] for k in ('response','followup','history','token','token_ids'))
     manifest = json.loads((out/'run_manifest.json').read_text())
@@ -240,3 +240,32 @@ def test_cached_tokenizer_response_alignment():
     p = prepare(pair,tok)
     expected, _ = response_ids(tok,pair.response)
     assert p.response == expected and p.response[-1] == tok.eos_token_id
+
+
+def load_summarizer():
+    path = Path(__file__).resolve().parents[1] / 'scripts/summarize_sdpo.py'
+    spec = importlib.util.spec_from_file_location('summarize_sdpo_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_null_metrics_reuse_same_passes():
+    class Counted(FakeBackend):
+        calls = 0
+        def token_logprobs(self, prompt_ids, response_ids):
+            self.calls += 1
+            return super().token_logprobs(prompt_ids, response_ids)
+    pairs = extract_interactions([conversation('a', ['u0','AZB','signal','a1']),
+                                  conversation('b', ['u1','AZB','other','a2'])])
+    backend = Counted()
+    rows, _, _ = score_interactions(pairs, backend, null_control=True)
+    assert backend.calls == 6  # Two base, two actual hindsight, two null; no added passes.
+    assert rows[0]['mean_A_null'] == 0 and rows[0]['frac_abs_gt_tau_null'] == 0
+    assert rows[1]['mean_A_null'] == .25 and rows[1]['frac_abs_gt_tau_null'] == .25
+    computed = load_summarizer().paired_differences(rows)
+    assert computed['mean_A - mean_A_null'] == [.25, -.25]
+    assert computed['frac_abs_gt_tau - frac_abs_gt_tau_null'] == [.25, -.25]
+    assert computed['specificity'] == [.25, -.25]
+    one, _, _ = score_interactions(pairs[:1], FakeBackend(), null_control=True)
+    assert all(one[0][key] is None for key in cli.NULL_FIELDS)

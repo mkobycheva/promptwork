@@ -260,7 +260,8 @@ def score_interactions(interactions: list[Interaction], backend: Backend, *, tau
     for i, (item, p) in enumerate(zip(interactions, prepared)):
         metrics = summarize_advantages(base[i], hindsight[i], tau, null.get(i))
         if null_control and i not in null:
-            metrics.update(mean_abs_A_null=None, specificity=None)
+            metrics.update(mean_A_null=None, mean_abs_A_null=None,
+                           frac_abs_gt_tau_null=None, specificity=None)
         rows.append({'id': item.id, 'source': item.source, 'language': item.language,
                      'msg_index': item.msg_index, 'user_turn_no': item.user_turn_no, **metrics,
                      'n_truncated': p.base_removed + p.hindsight_removed + p.response_removed,

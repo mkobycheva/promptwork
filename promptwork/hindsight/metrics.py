@@ -22,6 +22,9 @@ def summarize_advantages(base, hindsight, tau: float = .1, null=None) -> dict:
         null = np.asarray(null, dtype=np.float64)
         if null.shape != base.shape or not np.isfinite(null).all():
             raise ValueError('Null log probabilities must match the response')
-        result['mean_abs_A_null'] = float(np.abs(null - base).mean())
+        a_null = null - base
+        result['mean_A_null'] = float(a_null.mean())
+        result['mean_abs_A_null'] = float(np.abs(a_null).mean())
+        result['frac_abs_gt_tau_null'] = float((np.abs(a_null) > tau).mean())
         result['specificity'] = result['mean_abs_A'] - result['mean_abs_A_null']
     return result

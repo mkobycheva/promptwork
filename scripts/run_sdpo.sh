@@ -84,6 +84,7 @@ try:
               'tau':.1,'null_control':True,'max_prompt_tokens':2048,
               'max_response_tokens':512,'append_eos':True,'batch_size':4}
     valid=all(m.get(k)==v for k,v in expected.items())
+    valid=valid and m.get('csv_schema',{}).get('version')==2
     valid=valid and m['selection']['n_per_language']==int(sys.argv[4]) and m['selection']['languages']=='English'
     valid=valid and (not sys.argv[6] or m.get('device')==sys.argv[6])
     valid=valid and (sys.argv[5]!='1' or m.get('preflight',{}).get('passed',False))

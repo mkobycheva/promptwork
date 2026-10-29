@@ -13,7 +13,8 @@ import statistics
 
 METRICS = ('n_tokens', 'log_ratio_sum', 'mean_A', 'mean_abs_A', 'sum_pos', 'sum_neg',
            'frac_abs_gt_tau', 'max_abs_A', 'base_nll_mean', 'log_ratio_sum_bits',
-           'mean_A_bits', 'mean_abs_A_bits', 'mean_abs_A_null', 'specificity')
+           'mean_A_bits', 'mean_abs_A_bits', 'mean_A_null', 'mean_abs_A_null',
+           'frac_abs_gt_tau_null', 'specificity')
 
 
 def percentile(values, p):
@@ -21,6 +22,24 @@ def percentile(values, p):
     at = (len(ordered) - 1) * p
     low, high = math.floor(at), math.ceil(at)
     return ordered[low] + (ordered[high] - ordered[low]) * (at - low)
+
+
+def paired_differences(rows):
+    """Retain within-interaction pairs; unavailable null values stay missing."""
+    result = {}
+    for left, right, label in (
+            ('mean_A', 'mean_A_null', 'mean_A - mean_A_null'),
+            ('frac_abs_gt_tau', 'frac_abs_gt_tau_null', 'frac_abs_gt_tau - frac_abs_gt_tau_null')):
+        values = [float(r[left]) - float(r[right]) for r in rows
+                  if r.get(left) not in (None, '') and r.get(right) not in (None, '')]
+        if not all(math.isfinite(v) for v in values):
+            raise ValueError('Non-finite paired metric')
+        result[label] = values
+    result['specificity'] = [float(r['specificity']) for r in rows
+                             if r.get('specificity') not in (None, '')]
+    if not all(math.isfinite(v) for v in result['specificity']):
+        raise ValueError('Non-finite specificity')
+    return result
 
 
 def summarize(directory):
@@ -65,6 +84,11 @@ def summarize(directory):
                     raise ValueError('Non-finite numeric metric')
                 lines.append(f'| {key} | {statistics.mean(values):.6f} | {statistics.median(values):.6f} | '
                              f'{percentile(values,.1):.6f} | {percentile(values,.9):.6f} |')
+            lines += ['', '| Paired difference | Mean | Median | n |', '|---|---:|---:|---:|']
+            for label, values in paired_differences(rows).items():
+                if values:
+                    lines.append(f'| {label} | {statistics.mean(values):.6f} | '
+                                 f'{statistics.median(values):.6f} | {len(values)} |')
             specificities = [float(r['specificity']) for r in rows if r.get('specificity') not in (None, '')]
             if specificities:
                 lines += ['', f'Mean specificity: {statistics.mean(specificities):.6f} nats; '
