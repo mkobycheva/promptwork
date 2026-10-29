@@ -87,7 +87,7 @@ def select_jsonl(path, language, n, seed, min_turns=4, max_turns=20, max_chars=3
     for item in chosen:
         row = found[item['id']]
         candidates, target = candidates_for_messages(row['turns'], max_chars)
-        result.append({'id': row['id'], 'language': row['language'], 'messages': row['turns'],
+        result.append({'id': row['id'], 'language': row['language'], 'source': row['source'], 'messages': row['turns'],
                        'candidates': candidates, 'z': target, 'target_source': 'final_assistant_proxy'})
     return result, dict(counts), used
 
@@ -254,3 +254,58 @@ def checked_analyze(messages, candidates, target, observer, conversation_id):
         return analyze(messages, candidates, target, observer)
     finally:
         observer.scores = original
+
+
+HS_COLUMNS = ['hs_mean_A_bits','hs_mean_abs_A_bits','hs_mean_abs_A_null_bits',
+              'hs_specificity_bits','hs_n_tokens','hs_truncated']
+
+
+def rank_correlation(x, y):
+    """NumPy Spearman with average tied ranks, dropping unavailable pairs."""
+    x, y = np.asarray(x,dtype=float), np.asarray(y,dtype=float)
+    good = np.isfinite(x) & np.isfinite(y)
+    if good.sum() < 2:
+        return None
+    ranks = []
+    for values in (x[good],y[good]):
+        _, inverse, counts = np.unique(values,return_inverse=True,return_counts=True)
+        ranks.append((np.cumsum(counts) - (counts - 1)/2)[inverse])
+    if any(np.ptp(r) == 0 for r in ranks):
+        return None
+    return float(np.corrcoef(*ranks)[0,1])
+
+
+def hindsight_for_judged(conversations, observer, real, seed):
+    from promptwork.hindsight import extract_interactions, score_interactions, FakeBackend, HFBackend
+    from promptwork.hindsight.scorer import HINDSIGHT_TEMPLATE
+    histories = [{'id':c['id'],'source':c.get('source','fixture'),
+                  'language':c['language'],'turns':c['messages']} for c in conversations]
+    interactions = extract_interactions(histories, k_messages=5)
+    backend = HFBackend.from_loaded_model(observer.model, observer.tok) if real else FakeBackend()
+    scored, _, diagnostics = score_interactions(interactions, backend, batch_size=1,
+                                               null_control=len(conversations)>=2, seed=seed)
+    values = {}
+    for row in scored:
+        null = row.get('mean_abs_A_null')
+        specific = row.get('specificity')
+        values[row['id'],row['user_turn_no']] = [row['mean_A_bits'],row['mean_abs_A_bits'],
+            null/np.log(2) if null is not None else None,
+            specific/np.log(2) if specific is not None else None, row['n_tokens'],
+            row['prompt_truncated'] or row['response_truncated']]
+    return values, {'k_messages':5,'append_eos':True,'max_response_tokens':512,
+                    'max_prompt_tokens':2048,'batch_size':1,'seed':seed,
+                    'null_control':len(conversations)>=2,'hindsight_template':HINDSIGHT_TEMPLATE,
+                    'eos_token':backend.tokenizer.eos_token,**diagnostics}
+
+
+def hindsight_summary(df):
+    stats = {}
+    for name in HS_COLUMNS:
+        values = df[name].dropna().astype(float).to_numpy()
+        stats[name] = {'mean':float(values.mean()) if len(values) else None,
+                       'median':float(np.median(values)) if len(values) else None}
+    available = df['hs_mean_abs_A_bits'].notna()
+    return {'columns':stats, 'turns_with_hindsight':int(available.sum()),
+            'turns_without_hindsight':int((~available).sum()),
+            'spearman_with_sem_bits':rank_correlation(df['hs_mean_abs_A_bits'],df['sem_bits']),
+            'spearman_with_UIG_bits':rank_correlation(df['hs_mean_abs_A_bits'],df['UIG_bits'])}

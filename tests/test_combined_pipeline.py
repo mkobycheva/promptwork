@@ -243,3 +243,17 @@ def test_qwen25_thinking_keyword_preserves_prompt_ids():
                                     tokenize=False,add_generation_prompt=True)
     old_ids=tok(old_text,add_special_tokens=False)['input_ids'][-3000:]
     assert observer._prompt_ids(messages)==old_ids
+
+
+def test_hindsight_reuses_loaded_objects_and_single_conversation_nulls(monkeypatch):
+    from promptwork.hindsight.scorer import HFBackend
+    import types
+    model=types.SimpleNamespace(parameters=lambda:iter([types.SimpleNamespace(device='cpu')]))
+    tokenizer=object()
+    backend=HFBackend.from_loaded_model(model,tokenizer)
+    assert backend.model is model and backend.tokenizer is tokenizer
+    c={'id':'synthetic','language':'English','messages':[{'role':r,'content':v}
+       for r,v in [('user','u0'),('assistant','AZB'),('user','signal'),('assistant','a1')]]}
+    values,info=support.hindsight_for_judged([c],None,False,42)
+    assert list(values)==[('synthetic',2)] and values['synthetic',2][2:4]==[None,None]
+    assert info['batch_size']==1 and info['null_control'] is False

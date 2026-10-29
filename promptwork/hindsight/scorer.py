@@ -95,6 +95,15 @@ class HFBackend:
         self.model.to(device=self.device, dtype=torch.float32).eval()
         self.path = str(path)
 
+    @classmethod
+    def from_loaded_model(cls, model, tokenizer):
+        """Reuse an observer as-is: no load, cast, device move or extra model copy."""
+        import torch
+        backend = cls.__new__(cls)
+        backend.torch, backend.model, backend.tokenizer = torch, model, tokenizer
+        backend.device = str(next(model.parameters()).device)
+        return backend
+
     def token_logprobs(self, prompt_ids, response_ids):
         return self.batch_token_logprobs([prompt_ids], [response_ids])[0]
 

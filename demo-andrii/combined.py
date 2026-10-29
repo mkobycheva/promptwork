@@ -34,7 +34,8 @@ from promptwork import HashingEmbedder, IGConfig, score_dialogue  # noqa: E402
 from pwmeter import Candidate, KeywordObserver, analyze  # noqa: E402
 from pwmeter.analyze import INFO_BITS  # noqa: E402
 from combined_support import (select_jsonl, sha256_file, write_json, source_provenance,
-                              versions, real_models, AuditedEmbedder, checked_analyze, NonFiniteScores)  # noqa: E402
+                              versions, real_models, AuditedEmbedder, checked_analyze, NonFiniteScores,
+                              HS_COLUMNS, hindsight_for_judged, hindsight_summary)  # noqa: E402
 
 NATS_TO_BITS = 1 / math.log(2)
 
@@ -110,6 +111,7 @@ COLUMNS = ["conversation", "language", "turn", "user_text", "sem_bits", "UIG_bit
 def parse_args():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", help="Experiment JSON; CLI flags override it")
+    ap.add_argument("--hindsight", action="store_true", help="Measure hindsight on observer-judged conversations only")
     ap.add_argument("--real", action="store_true", help="use cached pinned neural models; no downloads")
     ap.add_argument("--jsonl", help="Prepared local JSONL")
     ap.add_argument("--language", help="One explicit language for JSONL; case-insensitive")
@@ -262,6 +264,22 @@ def run_experiment(args, out_dir, manifest):
             manifest["completed_hashes"] = [entry["id"] for entry in chosen[:index]]
             write_json(out_dir / "run_manifest.json", manifest)
     df = pd.concat(rows, ignore_index=True)
+    if args.hindsight:
+        values, hs_info = hindsight_for_judged(chosen, observer, args.real, args.seed)
+        for j, name in enumerate(HS_COLUMNS):
+            df[name] = [values.get((str(row.conversation),int(row.turn)),[None]*len(HS_COLUMNS))[j]
+                        for row in df.itertuples()]
+        df.to_csv(out_dir / "combined_turns.csv", index=False)
+        hs_info['summary'] = hindsight_summary(df)
+        models = manifest['models']
+        hs_info['runtime'] = {'dtype':args.dtype if args.real else 'fake',
+            'device':models.get('observer',{}).get('device') if args.real else 'cpu',
+            'gpu_name':models.get('cuda_device'), 'torch':manifest['versions']['torch'],
+            'transformers':manifest['versions']['transformers'],
+            'observer_model_path':models.get('observer',{}).get('snapshot_path') if args.real else None,
+            'embedding_model_path':models.get('embedder',{}).get('snapshot_path') if args.real else None}
+        manifest['hindsight'] = hs_info
+        print('Hindsight summary: ' + json.dumps(hs_info['summary'],allow_nan=False))
     with pd.option_context("display.width", 220, "display.max_colwidth", 50,
                            "display.float_format", "{:.2f}".format):
         print(df.to_string(index=False))
