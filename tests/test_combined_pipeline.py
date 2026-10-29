@@ -257,3 +257,16 @@ def test_hindsight_reuses_loaded_objects_and_single_conversation_nulls(monkeypat
     values,info=support.hindsight_for_judged([c],None,False,42)
     assert list(values)==[('synthetic',2)] and values['synthetic',2][2:4]==[None,None]
     assert info['batch_size']==1 and info['null_control'] is False
+
+
+def test_hindsight_figure_and_columns(monkeypatch,tmp_path):
+    out=tmp_path/'run'
+    invoke(monkeypatch,['--hindsight','--no-text','--run-dir',str(out)])
+    import pandas as pd
+    df=pd.read_csv(out/'combined_turns.csv')
+    assert list(df)==combined.COLUMNS+support.HS_COLUMNS
+    assert df.loc[df['turn']==1,support.HS_COLUMNS].isna().all().all()
+    assert df['hs_mean_abs_A_bits'].notna().any()
+    for name in ['quadrants.png','three_axes.png']:
+        assert (out/name).read_bytes().startswith(b'\x89PNG')
+    assert combined.COMBINED_LABELS==tuple(sorted(set(combined.COMBINED_LABELS)))

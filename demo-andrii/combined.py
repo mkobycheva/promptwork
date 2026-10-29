@@ -35,7 +35,7 @@ from pwmeter import Candidate, KeywordObserver, analyze  # noqa: E402
 from pwmeter.analyze import INFO_BITS  # noqa: E402
 from combined_support import (select_jsonl, sha256_file, write_json, source_provenance,
                               versions, real_models, AuditedEmbedder, checked_analyze, NonFiniteScores,
-                              HS_COLUMNS, hindsight_for_judged, hindsight_summary)  # noqa: E402
+                              HS_COLUMNS, hindsight_for_judged, hindsight_summary, rank_correlation)  # noqa: E402
 
 NATS_TO_BITS = 1 / math.log(2)
 
@@ -83,14 +83,22 @@ def combined_label(row, sem_low) -> str:
     return "FILLER" if row["label"] == "FILLER" else "REPETITION"
 
 
-def plot(df, sem_low, out_dir):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    d = df[df["combined_label"] != "TASK"]
-    fig, ax = plt.subplots(figsize=(7.5, 5.5))
+COMBINED_LABELS = tuple(sorted(('TASK','REPAIR','CORRUPTION','INFORMATIVE','RESTATEMENT',
+                               'MISLEADING','NEW_BUT_NO_EFFECT','FILLER','REPETITION')))
+
+
+def _scatter_groups(ax, d, x, y, colors=None):
     for lab, g in d.groupby("combined_label"):
-        ax.scatter(g["sem_bits"], g["UIG_bits"], label=lab, s=45, alpha=.8)
+        kwargs = {}
+        if colors is not None:
+            color = colors[lab]
+            kwargs = {'facecolors':['none' if pd.notna(v) and bool(v) else color for v in g['hs_truncated']],
+                      'edgecolors':[color]*len(g)}
+        ax.scatter(g[x], g[y], label=lab, s=45, alpha=.8, **kwargs)
+
+
+def _quadrant_panel(ax, d, sem_low, colors=None):
+    _scatter_groups(ax,d,'sem_bits','UIG_bits',colors)
     ax.axhline(INFO_BITS, color="grey", lw=.7, ls="--")
     ax.axhline(-INFO_BITS, color="grey", lw=.7, ls="--")
     ax.axvline(sem_low, color="grey", lw=.7, ls="--")
@@ -99,8 +107,51 @@ def plot(df, sem_low, out_dir):
     ax.set_title("User turns: amount of new content x direction")
     ax.legend(fontsize=8)
     ax.grid(alpha=.3)
+
+
+def plot(df, sem_low, out_dir):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    d = df[df["combined_label"] != "TASK"]
+    fig, ax = plt.subplots(figsize=(7.5, 5.5))
+    _quadrant_panel(ax,d,sem_low)
     fig.tight_layout()
     fig.savefig(out_dir / "quadrants.png", dpi=140)
+    plt.close(fig)
+
+
+def plot_three_axes(df, sem_low, out_dir):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    colors = {label:plt.get_cmap('tab10')(i) for i,label in enumerate(COMBINED_LABELS)}
+    d = df[df['combined_label']!='TASK']
+    fig,axes = plt.subplots(1,3,figsize=(18,5.5))
+    _quadrant_panel(axes[0],d,sem_low,colors)
+    pairs = [('sem_bits','UIG_bits','Gaussian / UIG'),
+             ('sem_bits','hs_mean_abs_A_bits','Gaussian / hindsight'),
+             ('UIG_bits','hs_mean_abs_A_bits','UIG / hindsight')]
+    for i,(x,y,title) in enumerate(pairs):
+        points = d[d[x].notna() & d[y].notna()]
+        if i:
+            _scatter_groups(axes[i],points,x,y,colors)
+            axes[i].set_xlabel('semantic gain per user turn (bits)' if i==1 else 'UIG (bits)')
+            axes[i].set_ylabel('hindsight mean absolute advantage (bits)')
+            axes[i].grid(alpha=.3)
+            for line in ([sem_low] if i==1 else [-INFO_BITS,INFO_BITS]):
+                axes[i].axvline(line,color='grey',lw=.7,ls='--')
+        rho = rank_correlation(points[x],points[y])
+        correlation = f'{rho:.3f}' if rho is not None else 'undefined'
+        axes[i].set_title(f'{title}: n={len(points)}, Spearman={correlation}')
+        handles = [Line2D([],[],linestyle='',marker='o',color=colors[label],label=label)
+                   for label in COMBINED_LABELS]
+        axes[i].legend(handles=handles,fontsize=7,ncol=2)
+    missing = int(df['hs_mean_abs_A_bits'].isna().sum())
+    fig.text(.5,.01,f'User turns without hindsight: {missing}. Hollow markers: truncated interactions.',ha='center')
+    fig.tight_layout(rect=(0,.04,1,1))
+    fig.savefig(out_dir/'three_axes.png',dpi=140)
     plt.close(fig)
 
 
@@ -292,6 +343,8 @@ def run_experiment(args, out_dir, manifest):
         from pwmeter.metrics import delta_acc
         print("repair - corruption:", delta_acc(init, final))
     plot(df, sem_low, out_dir)
+    if args.hindsight:
+        plot_three_axes(df, sem_low, out_dir)
     manifest["artifacts_sha256"] = {p.name: sha256_file(p) for p in out_dir.iterdir()
                                     if p.is_file() and p.name not in ("run_manifest.json", "run.log")}
     print(f"saved to {out_dir}")
