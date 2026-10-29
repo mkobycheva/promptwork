@@ -269,3 +269,18 @@ def test_null_metrics_reuse_same_passes():
     assert computed['specificity'] == [.25, -.25]
     one, _, _ = score_interactions(pairs[:1], FakeBackend(), null_control=True)
     assert all(one[0][key] is None for key in cli.NULL_FIELDS)
+
+
+def test_truncation_splits_preserve_missing_nulls():
+    module = load_summarizer()
+    rows = [{'specificity': s, 'prompt_truncated': p, 'response_truncated': r}
+            for s,p,r in [(.25,False,False),(-.25,'False','False'),(2,True,False),(3,False,True)]]
+    result = module.truncation_stats(rows)
+    assert result['prompt_share'] == result['response_share'] == .25
+    assert result['any_share'] == .5 and result['n_non_truncated'] == 2
+    assert result['specificity'] == {'n':2,'mean':0,'median':0,'share_positive':.5}
+    assert module.specificity_stats(rows)['mean'] == 1.25
+    assert module.truncation_stats(rows[2:])['specificity']['n'] == 0
+    assert module.truncation_stats([])['prompt_share'] is None
+    missing = [{**rows[0], 'specificity':None}]
+    assert module.truncation_stats(missing)['specificity']['mean'] is None
