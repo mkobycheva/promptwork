@@ -28,7 +28,7 @@ roadmap, see the [technical guide](docs/TECHNICAL.md).
 The Gaussian-only workflow has a recorded real WildChat run on 10 English
 dialogues. The combined pilot supports local CPU/GPU execution;
 existing real outputs need regression comparison and manual evaluation. The latest offline suites passed
-**108 tests at the repository root** and **6 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
+**120 tests at the repository root** and **6 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
 
 ## Install
 
@@ -182,7 +182,14 @@ this an **off-policy** measurement.
 The axis uses a fixed hindsight template and cached local models only; it does
 not train, sample or generate. Results depend on wording and model capability.
 Small models may use follow-ups poorly; the unrelated-follow-up null control
-helps assess specificity. `msg_index` matches Gaussian message indices;
+helps assess specificity. With a small model, specificity near zero or negative
+is a possible outcome and is reported as is. Null columns include mean_A_null,
+mean_abs_A_null and frac_abs_gt_tau_null. SUMMARY.md reports paired differences,
+separate truncation shares/non-truncated specificity, conversation-cluster 95%
+intervals (2000 repetitions, seed 42; unreliable below 30 conversations), and
+NumPy Spearman correlations with token count/base NLL. Preflight outcome and max
+batch difference are saved even on failure; a failed smoke preflight stops the
+runner. `msg_index` matches Gaussian message indices;
 `user_turn_no` matches observer-UIG numbering.
 
 Prepared manual commands (not run during implementation):

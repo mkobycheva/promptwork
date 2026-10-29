@@ -50,7 +50,7 @@ Implemented:
 - Local, deterministic per-language selection and seven-config scoring.
 - Offline tests using random vectors, synthetic dialogues, and synthetic parquet.
 
-The latest offline suites passed **108 tests at the repository root** and
+The latest offline suites passed **120 tests at the repository root** and
 **6 in `demo-andrii/`**. Both WildChat scripts compiled,
 and the offline toy runner completed. Local artifacts confirm preparation of shard 0 and a real Gaussian-only
 run on ten English dialogues. The pretrained combined pilot has not been run
@@ -809,7 +809,7 @@ source JSON; the local manifest records this check. Annotation parquet SHA256:
 
 ### Cleanup verification and manual comparison
 
-Both offline suites currently pass: **108 root tests and 6 demo-andrii tests**.
+Both offline suites currently pass: **120 root tests and 6 demo-andrii tests**.
 HFObserver now owns negative-count cache restoration, including the
 negative-only API regression test. There is no second scoring implementation.
 `validate_observer` and its full-forward oracle remain as preflight/test checks.
@@ -883,7 +883,11 @@ max_abs_A, base_nll_mean and the three bits variants. n_truncated counts removal
 from both main prompts plus response once; prompt_truncated/response_truncated
 are booleans. With --null-control, a deterministic real follow-up from another
 interaction is used, preferring another conversation and never self-pairing.
-mean_abs_A_null and specificity=mean_abs_A-mean_abs_A_null are added. A single
+mean_A_null, mean_abs_A_null, frac_abs_gt_tau_null (all tokens, same strict tau)
+and specificity=mean_abs_A-mean_abs_A_null are added, reusing existing null-pass
+log probabilities with no extra model passes. Their definitions/columns are
+recorded as CSV schema version 2 in the manifest. Older outputs without this
+schema need a new run directory rather than being silently resumed. A single
 interaction has empty null fields and a recorded null_unavailable count. Null
 prompt truncation is counted separately. Labels never enter scoring or filtering.
 
@@ -922,7 +926,39 @@ snapshot stops execution before scoring. No second model was selected here.
 
 SUMMARY.md groups each model/run by source, reporting counts, wall time,
 mean/median/p10/p90, specificity/share >0 and truncation share, without text,
-decoded tokens or conversation IDs. Current local suites: 108 root, 6 Andrii;
+decoded tokens or conversation IDs. Current local suites: 120 root, 6 Andrii;
 the tokenizer-only test skips when its local cache/dependency is absent. Existing
 Gaussian/UIG metric code and observers are unchanged. The consolidation TODOs
 are listed under Work left.
+
+### Hindsight summary diagnostics
+
+Per model/run and source, SUMMARY.md includes mean/median paired differences
+mean_A - mean_A_null and frac_abs_gt_tau - frac_abs_gt_tau_null, plus specificity.
+Prompt-truncated and response-truncated shares are separate (the union is also
+shown). Specificity mean, median and share >0 are repeated after excluding any
+interaction with either truncation flag. Missing null controls remain missing;
+valid-pair counts are shown rather than imputing zeros.
+
+Conversation-cluster bootstrap uses 2000 repetitions, NumPy seed 42, and 95%
+percentile intervals for mean specificity, mean paired mean_A difference and the
+share specificity >0. Whole conversations are sampled with replacement, retaining
+all their interactions and targeting the interaction-weighted estimate (not the
+mean of conversation means). Each interval prints its eligible conversation
+count and is marked UNRELIABLE below 30. Intervals are conditional on the observed
+sample and fixed null pairing; no scoring or null reassignment is repeated.
+
+Spearman(specificity,n_tokens) and Spearman(specificity,base_nll_mean) use NumPy
+average ranks for ties and matching available pairs only. Constant ranks or fewer
+than two pairs produce an explicit undefined result, not zero. No dependency was
+added. With a small model, specificity near zero or negative is a possible outcome
+and is reported as is; neither clipping nor a positive-specificity requirement
+is applied to measurement outputs.
+
+Preflight records passed/failed, rtol/atol and max_abs_difference in the manifest,
+including numerical failures. If setup/comparison cannot complete, difference is
+null and error_type is recorded without input text. SUMMARY shows the outcome;
+not-requested preflight is explicitly shown as not run. Requested preflight also
+runs when no interactions were selected. Failure stops CLI scoring and gives a
+nonzero smoke-run exit. Full-run defaults, template, model, limits, tau and all
+existing metric definitions are unchanged.
