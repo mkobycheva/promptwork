@@ -344,3 +344,104 @@ def test_failed_preflight_is_persisted_and_stops_cli(monkeypatch,tmp_path,raises
     assert manifest['preflight']['max_abs_difference']==(None if raises else .5)
     assert not (out/'hindsight_interactions.csv').exists()
     assert manifest['preflight']['rtol']==manifest['preflight']['atol']==1e-4
+
+
+def test_fake_csv_manifest_and_full_summary_integration(monkeypatch,tmp_path):
+    monkeypatch.setattr(cli,'HFBackend',lambda **kw: FakeBackend())
+    source=input_file(tmp_path/'input.jsonl');model=tmp_path/'model';model.mkdir()
+    out=tmp_path/'main_wildchat'
+    cli.main(['--input',str(source),'--model',str(model),'--run-dir',str(out),
+              '--languages','English','--n-per-language','5','--seed','42',
+              '--null-control','--preflight'])
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    with (out/'hindsight_interactions.csv').open() as f:
+        reader=csv.DictReader(f);rows=list(reader);fields=reader.fieldnames
+    assert manifest['csv_schema']['version']==2
+    assert manifest['csv_schema']['columns']==fields
+    assert set(manifest['csv_schema']['null_definitions'])==set(cli.NULL_FIELDS)
+    assert manifest['preflight']['passed'] is True and manifest['preflight']['max_abs_difference']==0
+    chosen,_=select_dialogues(source,'English',5,5,42,4,20)
+    interactions=extract_interactions(list(chosen));partners=null_partners(interactions,42)
+    backend=FakeBackend()
+    for row,item,partner in zip(rows,interactions,partners):
+        prepared=prepare(item,backend.tokenizer)
+        base=backend.token_logprobs(prepared.base_prompt,prepared.response)
+        prompt,_=prompt_ids(backend.tokenizer,item.history,interactions[partner].followup)
+        a_null=backend.token_logprobs(prompt,prepared.response)-base
+        assert float(row['mean_A_null'])==pytest.approx(a_null.mean())
+        assert float(row['mean_abs_A_null'])==pytest.approx(np.abs(a_null).mean())
+        assert float(row['frac_abs_gt_tau_null'])==pytest.approx((np.abs(a_null)>.1).mean())
+    load_summarizer().summarize(tmp_path)
+    text=(tmp_path/'SUMMARY.md').read_text()
+    for phrase in ['Preflight: PASSED','max abs difference','Paired difference','Mean | Median',
+                   '2000 repetitions','seed=42','UNRELIABLE (<30 conversations)',
+                   'Prompt-truncated share','response-truncated share','Non-truncated specificity',
+                   'Spearman(specificity, n_tokens)','Spearman(specificity, base_nll_mean)']:
+        assert phrase in text
+    assert 'AZB' not in text and 'signal' not in text and 'c00' not in text
+    result=summarize_advantages([-2,-2],[-1,-2],tau=1,null=[-1,-2])
+    assert result['mean_A_null']==.5 and result['frac_abs_gt_tau_null']==0
+
+
+def test_summary_displays_failed_preflight(tmp_path):
+    out=tmp_path/'main_wildchat';out.mkdir()
+    (out/'run_manifest.json').write_text(json.dumps({'status':'failed',
+        'preflight':{'passed':False,'max_abs_difference':.5},'wall_seconds':1}))
+    load_summarizer().summarize(tmp_path)
+    text=(tmp_path/'SUMMARY.md').read_text()
+    assert 'Preflight: FAILED' in text and 'one-by-one): 0.5' in text
+
+
+def test_requested_preflight_records_setup_failure_even_without_interactions(monkeypatch,tmp_path):
+    def unavailable(**kw):
+        raise ValueError('Synthetic setup failure')
+    monkeypatch.setattr(cli,'HFBackend',unavailable)
+    source=tmp_path/'empty.jsonl';source.write_text('');model=tmp_path/'model';model.mkdir()
+    out=tmp_path/'run'
+    with pytest.raises(ValueError):
+        cli.main(['--input',str(source),'--model',str(model),'--run-dir',str(out),'--preflight'])
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['preflight']=={'passed':False,'max_abs_difference':None,
+                                  'rtol':1e-4,'atol':1e-4,'error_type':'ValueError'}
+    assert manifest['status']=='failed'
+
+
+def test_smoke_runner_rejects_false_preflight_from_stub_cli(tmp_path):
+    # This interpreter stub never imports HF or constructs a model. It deliberately
+    # simulates a misbehaving CLI that exits zero despite a failed preflight.
+    fake=tmp_path/'fake_python'
+    fake.write_text('#!/usr/bin/env python3\n'+r'''
+import json,os,subprocess,sys
+from pathlib import Path
+args=sys.argv[1:];real=os.environ['SDPO_TEST_PYTHON']
+if args[0]=='-':
+    code=sys.stdin.read()
+    if 'snapshot_download' in code:
+        Path(args[1]).write_text(json.dumps({'main':{'path':os.environ['SDPO_TEST_MODEL']}}))
+        raise SystemExit(0)
+    if 'preflight' in code and 'outcome' in code:
+        raise SystemExit(subprocess.run([real,*args],input=code,text=True,timeout=10).returncode)
+elif args[0]=='-c':
+    raise SystemExit(subprocess.run([real,*args],timeout=10).returncode)
+elif args[:2]==['-m','promptwork.hindsight']:
+    out=Path(args[args.index('--run-dir')+1]);out.mkdir()
+    assert args[args.index('--n-per-language')+1]=='10'
+    assert '--preflight' in args
+    (out/'run_manifest.json').write_text(json.dumps({'status':'completed',
+        'preflight':{'passed':False,'max_abs_difference':.5}}))
+    raise SystemExit(0)
+elif args[0]=='scripts/summarize_sdpo.py':
+    raise SystemExit(subprocess.run([real,*args],timeout=10).returncode)
+raise SystemExit(99)
+''')
+    fake.chmod(0o755);source=tmp_path/'input.jsonl';source.write_text('{}\n')
+    model=tmp_path/'model';model.mkdir();out=tmp_path/'output'
+    env={**os.environ,'PYTHON':str(fake),'SMOKE':'1','SECOND_MODEL':'0','DEVICE':'cpu',
+         'WILDCHAT_INPUT':str(source),'WILDFEEDBACK_INPUT':str(source),
+         'SDPO_TEST_PYTHON':sys.executable,'SDPO_TEST_MODEL':str(model),'HF_HUB_OFFLINE':'1'}
+    root=Path(__file__).resolve().parents[1]
+    result=subprocess.run(['bash','scripts/run_sdpo.sh',str(out)],cwd=root,env=env,
+                          capture_output=True,text=True,timeout=30)
+    assert result.returncode==1
+    assert 'SMOKE preflight was not confirmed as passed.' in (out/'main_wildchat.stderr.log').read_text()
+    assert not (out/'main_wildfeedback').exists()
