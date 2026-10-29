@@ -50,7 +50,7 @@ Implemented:
 - Local, deterministic per-language selection and seven-config scoring.
 - Offline tests using random vectors, synthetic dialogues, and synthetic parquet.
 
-The latest offline suites passed **120 tests at the repository root** and
+The latest offline suites passed **133 tests at the repository root** and
 **6 in `demo-andrii/`**. Both WildChat scripts compiled,
 and the offline toy runner completed. Local artifacts confirm preparation of shard 0 and a real Gaussian-only
 run on ten English dialogues. The pretrained combined pilot has not been run
@@ -711,7 +711,7 @@ The package `promptwork.loaders` is independent of metric code and imports
 pyarrow/Hub only when preparing a dataset. Install `.[data]`; wheel packages
 include all loader modules and `fixtures/scenarios.json`.
 
-In memory, a conversation has `id: str`, `source: wildchat|wildfeedback|fixture`,
+In memory, a conversation has `id: str`, `source: wildchat|wildfeedback|wildfeedback-curated|fixture`,
 `language: str`, `turns: [{role: user|assistant, content: str, labels?: dict}]`,
 and optional `meta: dict`. `read_jsonl(path, languages=None, min_turns=None,
 max_turns=None, limit=None)` streams validated rows and names file and line on
@@ -809,7 +809,7 @@ source JSON; the local manifest records this check. Annotation parquet SHA256:
 
 ### Cleanup verification and manual comparison
 
-Both offline suites currently pass: **120 root tests and 6 demo-andrii tests**.
+Both offline suites currently pass: **133 root tests and 6 demo-andrii tests**.
 HFObserver now owns negative-count cache restoration, including the
 negative-only API regression test. There is no second scoring implementation.
 `validate_observer` and its full-forward oracle remain as preflight/test checks.
@@ -926,7 +926,7 @@ snapshot stops execution before scoring. No second model was selected here.
 
 SUMMARY.md groups each model/run by source, reporting counts, wall time,
 mean/median/p10/p90, specificity/share >0 and truncation share, without text,
-decoded tokens or conversation IDs. Current local suites: 120 root, 6 Andrii;
+decoded tokens or conversation IDs. Current local suites: 133 root, 6 Andrii;
 the tokenizer-only test skips when its local cache/dependency is absent. Existing
 Gaussian/UIG metric code and observers are unchanged. The consolidation TODOs
 are listed under Work left.
@@ -962,3 +962,48 @@ not-requested preflight is explicitly shown as not run. Requested preflight also
 runs when no interactions were selected. Failure stops CLI scoring and gives a
 nonzero smoke-run exit. Full-run defaults, template, model, limits, tau and all
 existing metric definitions are unchanged.
+
+## Combined three-axis run
+
+`python -m promptwork.loaders prepare wildfeedback-curated` prepares the paper's
+context-only `wildfeedback` subset at converted revision
+33d02fbd1fca43c7192de3dbcc6ac67522b7c9bc (`wildfeedback/train/0000.parquet`, ~78 MB).
+Only conversations is read, never chosen/rejected. Role/empty-message cleaning is
+followed by filters: >=3 messages, <=100000 total characters, <=4096 per assistant
+message and at least one valid hindsight interaction. IDs hash canonical role/text
+pairs; output language is English. Size, checksum and stage counts are recorded;
+existing output requires --force. The older `wildfeedback` source hash-samples
+annotated WildChat dialogues; it is NOT the curated subset used by the paper.
+
+`combined.py --hindsight --no-text` appends hs_mean_A_bits, hs_mean_abs_A_bits,
+hs_mean_abs_A_null_bits, hs_specificity_bits, hs_n_tokens and hs_truncated AFTER
+all original columns. It shares the loaded observer model/tokenizer and computes
+hindsight only after UIG, only on judged conversations, with unchanged K=5,
+EOS/template and 2048/512 limits, batch size 1. Join is by 1-based user-turn count;
+first turns/invalid interactions stay empty. Null control uses other judged
+interactions, preferring another conversation; fewer than two judged conversations
+leave null columns empty. No extra measuring model is loaded.
+
+three_axes.png uses total sem_bits/UIG/hindsight, old thresholds, fixed alphabetical
+tab10 colours, hollow truncated points, counts/correlations and a missing-value
+footnote. quadrants.png and default CSV/review/selected artifacts stay identical.
+Only aggregate eligibility counts are added to stdout. HS mean/median/correlation,
+coverage and dtype/device/GPU/version/path metadata are in the manifest; only its
+special EOS token string is recorded, never decoded dataset tokens. Legacy
+selected/review texts stay private. --no-text blanks stdout/CSV user text and
+suppresses input-bearing exception details.
+
+Observer dtype accepts float32 (default), float16/bfloat16; embeddings stay float32.
+Non-float32 observer preflight is explicitly skipped. Finite guards name the
+conversation; cached Qwen2.5 tokenizer tests preserve old prompt IDs. Models and
+dtypes are NOT directly comparable. With --hindsight, final CSV is written after
+both figures; an incomplete directory without CSV needs a fresh output folder.
+
+The output-free colab/combined.ipynb uses Qwen3-4B, the pinned Qwen3 embedding model,
+and the same 200-line input windows and arguments as scripts/run_real.sh:
+--limit 200 --select top --screen-top 20 --seed 42 --language English. LIMIT is a
+random eligible sample size, not a prefix length. Authorized local /content
+windows are never printed. The notebook installs no project, selects CUDA BF16
+on capability >=8 (otherwise FP16), skips an existing CSV, and displays only PNGs
+and numeric summaries. Upload the source ZIP plus both prepared JSONL files;
+source archiving and GPU execution are manual, not part of offline verification.

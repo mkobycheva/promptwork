@@ -28,7 +28,7 @@ roadmap, see the [technical guide](docs/TECHNICAL.md).
 The Gaussian-only workflow has a recorded real WildChat run on 10 English
 dialogues. The combined pilot supports local CPU/GPU execution;
 existing real outputs need regression comparison and manual evaluation. The latest offline suites passed
-**120 tests at the repository root** and **6 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
+**133 tests at the repository root** and **6 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
 
 ## Install
 
@@ -203,3 +203,18 @@ Use separate new run directories for smoke/full runs, or pass the same directory
 to resume a matching completed run. Set `DEVICE=cpu` if needed; leaving DEVICE
 unset lets the backend choose MPS when available, otherwise CPU. See the
 [technical details](docs/TECHNICAL.md#hindsight-axis) for limits and interpretation.
+
+## Combined three-axis run
+
+`python -m promptwork.loaders prepare wildfeedback-curated` prepares context-only
+histories from the paper's `wildfeedback` subset (pinned converted parquet;
+chosen/rejected are never read). The existing `wildfeedback` source instead
+hash-samples annotated WildChat conversations; it is not that curated subset.
+`combined.py --hindsight --no-text` shares one observer model/tokenizer for UIG
+and hindsight, scoring hindsight only on judged conversations. The first user
+turn has no hindsight value. Six numeric `hs_` columns and `three_axes.png` are
+added; ordinary `quadrants.png` and default CSV/review/selected artifacts remain
+unchanged. Stdout additionally reports aggregate loaded/eligible counts.
+Numbers from different measuring models or dtypes are not directly comparable.
+Use [colab/combined.ipynb](colab/combined.ipynb) for a manual Qwen3-4B GPU run;
+see [the technical details](docs/TECHNICAL.md#combined-three-axis-run).

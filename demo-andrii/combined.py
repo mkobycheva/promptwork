@@ -34,7 +34,7 @@ from promptwork import HashingEmbedder, IGConfig, score_dialogue  # noqa: E402
 from pwmeter import Candidate, KeywordObserver, analyze  # noqa: E402
 from pwmeter.analyze import INFO_BITS  # noqa: E402
 from combined_support import (select_jsonl, sha256_file, write_json, source_provenance,
-                              versions, real_models, AuditedEmbedder, checked_analyze, NonFiniteScores,
+                              versions, real_models, AuditedEmbedder, checked_analyze,
                               HS_COLUMNS, hindsight_for_judged, hindsight_summary, rank_correlation)  # noqa: E402
 
 NATS_TO_BITS = 1 / math.log(2)
@@ -332,6 +332,7 @@ def run_experiment(args, out_dir, manifest):
         manifest['hindsight'] = hs_info
         write_json(out_dir / 'run_manifest.json', manifest)
         print('Hindsight summary: ' + json.dumps(hs_info['summary'],allow_nan=False))
+        print('Hindsight runtime: ' + json.dumps(hs_info['runtime'],allow_nan=False))
     with pd.option_context("display.width", 220, "display.max_colwidth", 50,
                            "display.float_format", "{:.2f}".format):
         print(df.to_string(index=False))
