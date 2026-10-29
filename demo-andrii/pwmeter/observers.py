@@ -71,6 +71,7 @@ class HFObserver(Observer):
         probe: str = PROBE_EN,
         length_norm: str = "sum",   # "sum" or "mean" log-prob over candidate tokens
         max_context_tokens: int = 3000,
+        dtype=None,
     ):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -85,7 +86,8 @@ class HFObserver(Observer):
                 device = "cpu"
         self.device = device
         self.tok = AutoTokenizer.from_pretrained(model_name)
-        self.model = AutoModelForCausalLM.from_pretrained(model_name).to(device).eval()
+        kwargs = {'torch_dtype': dtype} if dtype is not None else {}
+        self.model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs).to(device).eval()
         self.probe = probe
         self.length_norm = length_norm
         self.max_context_tokens = max_context_tokens
@@ -94,7 +96,10 @@ class HFObserver(Observer):
         msgs = [{"role": m["role"], "content": m["content"]} for m in messages]
         msgs.append({"role": "user", "content": self.probe})
         if getattr(self.tok, "chat_template", None):
-            text = self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+            try:
+                text = self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+            except TypeError:
+                text = self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
         else:
             text = "\n".join(f"{m['role']}: {m['content']}" for m in msgs) + "\nassistant:"
         ids = self.tok(text, add_special_tokens=False)["input_ids"]

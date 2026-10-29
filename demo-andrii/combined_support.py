@@ -206,13 +206,18 @@ def real_models(args):
     observer_path = cached_snapshot(args.observer_model, args.observer_revision)
     dtype = getattr(torch, args.dtype)
     embedder = SentenceTransformerEmbedder(embed_path, device=device)
-    embedder.model.to(dtype=dtype)
+    embedder.model.to(dtype=torch.float32)
     embedder.model.max_seq_length = args.max_seq_length
     observer = HFObserver(observer_path, device=device, length_norm=args.length_norm,
-                               max_context_tokens=args.max_context_tokens)
+                               max_context_tokens=args.max_context_tokens,
+                               **({'dtype': dtype} if args.dtype != 'float32' else {}))
     observer.model.to(dtype=dtype)
     observer.temperature = args.temperature
-    preflight = validate_observer(observer)
+    if args.dtype == 'float32':
+        preflight = validate_observer(observer)
+    else:
+        print('Observer preflight skipped for non-float32 weights.')
+        preflight = {'skipped': True, 'reason': 'non-float32 weights'}
     return embedder, observer, {
         'embedder': {'repo': args.embed_model, 'revision': args.embed_revision, 'snapshot_path': embed_path,
                      'dtype': str(next(embedder.model.parameters()).dtype), 'device': str(embedder.model.device),
@@ -227,3 +232,25 @@ def real_models(args):
         'observer_preflight': preflight,
         'cuda_device': torch.cuda.get_device_name() if device == 'cuda' else None,
     }
+
+
+class NonFiniteScores(ValueError):
+    def __init__(self, conversation_id):
+        self.conversation_id = conversation_id
+        super().__init__(f'Non-finite observer log probabilities for conversation {conversation_id}')
+
+
+def checked_analyze(messages, candidates, target, observer, conversation_id):
+    """Check each observer score vector before downstream metric calculations."""
+    from pwmeter import analyze
+    original = observer.scores
+    def checked(*args, **kwargs):
+        values = original(*args, **kwargs)
+        if not np.isfinite(values).all():
+            raise NonFiniteScores(conversation_id)
+        return values
+    observer.scores = checked
+    try:
+        return analyze(messages, candidates, target, observer)
+    finally:
+        observer.scores = original

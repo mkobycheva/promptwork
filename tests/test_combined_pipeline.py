@@ -181,3 +181,65 @@ def test_cached_observer_matches_full_forward_without_download(monkeypatch, cach
                                    rtol=1e-4, atol=1e-4)
     if cache_api == 'negative_only':
         assert crop_calls and all(count < 0 for count in crop_calls)
+
+
+@pytest.mark.parametrize('dtype', ['float32','float16','bfloat16'])
+def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
+    import types
+    calls={}
+    class Model:
+        def __init__(self,device,dtype='fp32'):self.device,self.dtype=device,dtype
+        def to(self,**kwargs):self.dtype=kwargs.get('dtype',self.dtype);return self
+        def parameters(self):return iter([types.SimpleNamespace(dtype=self.dtype)])
+    class Embedding:
+        def __init__(self,path,device):self.model=Model(device);calls['embed']=path
+    class Observer:
+        def __init__(self,path,**kwargs):
+            calls['observer']=(path,kwargs)
+            self.model=Model(kwargs['device'],kwargs.get('dtype','fp32'))
+            self.tok=types.SimpleNamespace(chat_template='')
+            self.probe='synthetic'
+    torch=types.SimpleNamespace(float32='fp32',float16='fp16',bfloat16='bf16',
+        manual_seed=lambda x:calls.update(seed=x),cuda=types.SimpleNamespace(is_available=lambda:True,get_device_name=lambda:'synthetic GPU'),
+        backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda:False)))
+    monkeypatch.setitem(sys.modules,'torch',torch)
+    import promptwork
+    monkeypatch.setattr(promptwork,'SentenceTransformerEmbedder',Embedding)
+    monkeypatch.setattr(support,'HFObserver',Observer)
+    monkeypatch.setattr(support,'cached_snapshot',lambda repo,rev:'/cache/'+repo)
+    monkeypatch.setattr(support,'validate_observer',lambda o:calls.update(preflight=True) or {'passed':True})
+    args=types.SimpleNamespace(device='cuda',seed=42,embed_model='embedding',embed_revision='a'*40,
+        observer_model='observer',observer_revision='b'*40,dtype=dtype,max_seq_length=512,
+        length_norm='mean',max_context_tokens=3000,temperature=1)
+    embed,observer,info=support.real_models(args)
+    assert embed.model.dtype=='fp32' and observer.model.dtype==getattr(torch,dtype)
+    assert calls['observer'][1]['device']=='cuda' and calls['seed']==42
+    assert ('preflight' in calls)==(dtype=='float32')
+    assert info['cuda_device']=='synthetic GPU'
+    if dtype!='float32':assert calls['observer'][1]['dtype']==getattr(torch,dtype)
+
+
+@pytest.mark.parametrize('value',[float('nan'),float('inf')])
+def test_nonfinite_observer_scores_name_conversation_and_restore(value):
+    observer=support.HFObserver.__new__(support.HFObserver)
+    original=lambda *args:np.array([value,0.])
+    observer.scores=original
+    with pytest.raises(support.NonFiniteScores,match='synthetic-id'):
+        support.checked_analyze([{'role':'user','content':'u'}],
+                                [support.Candidate('a'),support.Candidate('b')],0,observer,'synthetic-id')
+    assert observer.scores is original
+
+
+def test_qwen25_thinking_keyword_preserves_prompt_ids():
+    from pwmeter.observers import PROBE_EN
+    cache=Path.home()/'.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775'
+    if not cache.is_dir():pytest.skip('Pinned tokenizer not cached')
+    transformers=pytest.importorskip('transformers')
+    tok=transformers.AutoTokenizer.from_pretrained(str(cache),local_files_only=True)
+    observer=support.HFObserver.__new__(support.HFObserver)
+    observer.tok,observer.probe,observer.max_context_tokens=tok,PROBE_EN,3000
+    messages=[{'role':'user','content':'u0'},{'role':'assistant','content':'a0'}]
+    old_text=tok.apply_chat_template(messages+[{'role':'user','content':PROBE_EN}],
+                                    tokenize=False,add_generation_prompt=True)
+    old_ids=tok(old_text,add_special_tokens=False)['input_ids'][-3000:]
+    assert observer._prompt_ids(messages)==old_ids

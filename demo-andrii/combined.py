@@ -34,7 +34,7 @@ from promptwork import HashingEmbedder, IGConfig, score_dialogue  # noqa: E402
 from pwmeter import Candidate, KeywordObserver, analyze  # noqa: E402
 from pwmeter.analyze import INFO_BITS  # noqa: E402
 from combined_support import (select_jsonl, sha256_file, write_json, source_provenance,
-                              versions, real_models, AuditedEmbedder)  # noqa: E402
+                              versions, real_models, AuditedEmbedder, checked_analyze, NonFiniteScores)  # noqa: E402
 
 NATS_TO_BITS = 1 / math.log(2)
 
@@ -127,7 +127,7 @@ def parse_args():
     ap.add_argument("--length-norm", choices=("sum", "mean"), default="mean")
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
-    ap.add_argument("--dtype", choices=("float32",), default="float32", help="Pilot precision fixed to float32")
+    ap.add_argument("--dtype", choices=("float32", "float16", "bfloat16"), default="float32", help="Observer precision; embedding model stays float32")
     ap.add_argument("--max-seq-length", type=int, default=512)
     ap.add_argument("--max-context-tokens", type=int, default=3000)
     ap.add_argument("--candidate-max-chars", type=int, default=300)
@@ -182,6 +182,8 @@ def run_experiment(args, out_dir, manifest):
         input_path = Path(str(files("promptwork.loaders").joinpath("fixtures/scenarios.json")))
         manifest["input"] = {"path": str(input_path), "sha256": sha256_file(input_path)}
         manifest["selection"] = {"rule": "all scenarios; select ignored", "count": len(convs)}
+    print(f"Conversations: eligible={counts['eligible'] if args.jsonl else len(convs)} "
+          f"loaded={counts['scanned'] if args.jsonl else len(convs)} selected={len(convs)}")
     if not convs:
         raise ValueError("No eligible conversations selected; check language and message filters")
     manifest["ig_config"] = asdict(config)
@@ -238,7 +240,7 @@ def run_experiment(args, out_dir, manifest):
     with (out_dir / "review.jsonl").open("w", encoding="utf-8") as review:
         for index, c in enumerate(chosen, 1):
             print(f'judging {index}/{len(chosen)}: {c["id"]}', flush=True)
-            df, summ = analyze(c["messages"], c["candidates"], c["z"], observer)
+            df, summ = checked_analyze(c["messages"], c["candidates"], c["z"], observer, c["id"])
             states = summ.pop("_states")
             review.write(json.dumps({"conversation": c["id"], "language": c["language"],
                                     "target_source": c["target_source"], "target_index": c["z"],
@@ -308,8 +310,11 @@ def main():
         manifest["status"] = "completed"
     except Exception as exc:
         manifest["status"] = "failed"
-        manifest["error"] = {"type": type(exc).__name__, "message": str(exc)}
-        (out_dir / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        safe = str(exc) if isinstance(exc, NonFiniteScores) else type(exc).__name__
+        manifest["error"] = {"type": type(exc).__name__, "message": safe if args.no_text else str(exc)}
+        (out_dir / "error.txt").write_text(safe if args.no_text else traceback.format_exc(), encoding="utf-8")
+        if args.no_text:
+            raise RuntimeError(safe) from None
         raise
     finally:
         manifest["finished_utc"] = datetime.now(timezone.utc).isoformat()
