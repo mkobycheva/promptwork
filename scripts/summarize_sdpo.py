@@ -10,6 +10,10 @@ import json
 import math
 from pathlib import Path
 import statistics
+import numpy as np
+
+BOOTSTRAP_REPETITIONS = 2000
+BOOTSTRAP_SEED = 42
 
 METRICS = ('n_tokens', 'log_ratio_sum', 'mean_A', 'mean_abs_A', 'sum_pos', 'sum_neg',
            'frac_abs_gt_tau', 'max_abs_A', 'base_nll_mean', 'log_ratio_sum_bits',
@@ -59,6 +63,46 @@ def truncation_stats(rows):
             'response_share': sum(response) / n if n else None,
             'any_share': sum(p or r for p, r in zip(prompt, response)) / n if n else None,
             'n_non_truncated': len(kept), 'specificity': specificity_stats(kept)}
+
+
+def cluster_bootstrap(values, conversation_ids, seed=BOOTSTRAP_SEED, positive_share=False):
+    """Percentile CI, resampling whole conversations; target is interaction-weighted."""
+    values = np.asarray(values, dtype=np.float64)
+    ids = np.asarray(conversation_ids, dtype=str)
+    if values.ndim != 1 or ids.shape != values.shape or not np.isfinite(values).all():
+        raise ValueError('Expected matching finite values and conversation IDs')
+    if positive_share:
+        values = (values > 0).astype(np.float64)
+    _, inverse = np.unique(ids, return_inverse=True)
+    n = int(inverse.max()) + 1 if len(inverse) else 0
+    result = {'n_conversations': n, 'n_interactions': len(values), 'estimate': None,
+              'lower': None, 'upper': None, 'unreliable': n < 30}
+    if not n:
+        return result
+    sums = np.bincount(inverse, weights=values, minlength=n)
+    counts = np.bincount(inverse, minlength=n)
+    result['estimate'] = float(sums.sum() / counts.sum())
+    rng = np.random.default_rng(seed)
+    replicates = np.empty(BOOTSTRAP_REPETITIONS)
+    for start in range(0, BOOTSTRAP_REPETITIONS, 200):
+        stop = min(start + 200, BOOTSTRAP_REPETITIONS)
+        sampled = rng.integers(0, n, size=(stop - start, n))
+        replicates[start:stop] = sums[sampled].sum(axis=1) / counts[sampled].sum(axis=1)
+    result['lower'], result['upper'] = map(float, np.quantile(replicates, [.025, .975]))
+    return result
+
+
+def uncertainty_stats(rows):
+    spec = [r for r in rows if r.get('specificity') not in (None, '')]
+    paired = [r for r in rows if r.get('mean_A') not in (None, '')
+              and r.get('mean_A_null') not in (None, '')]
+    values = [float(r['specificity']) for r in spec]
+    ids = [r['id'] for r in spec]
+    return {
+        'mean specificity': cluster_bootstrap(values, ids),
+        'mean paired difference of mean_A': cluster_bootstrap(
+            [float(r['mean_A']) - float(r['mean_A_null']) for r in paired], [r['id'] for r in paired]),
+        'share specificity > 0': cluster_bootstrap(values, ids, positive_share=True)}
 
 
 def summarize(directory):
@@ -116,6 +160,18 @@ def summarize(directory):
                               f"n={values['n']}."]
                 else:
                     lines += ['', f'{label} specificity: unavailable (no eligible paired interactions).']
+            lines += ['', f'Conversation-cluster bootstrap: {BOOTSTRAP_REPETITIONS} repetitions; '
+                      f'seed={BOOTSTRAP_SEED}; 95% percentile intervals (interaction-weighted).', '',
+                      '| Statistic | Estimate | 95% interval | Conversations | Reliability |',
+                      '|---|---:|---|---:|---|']
+            for label, interval in uncertainty_stats(rows).items():
+                n = interval['n_conversations']
+                if not n:
+                    lines.append(f'| {label} | unavailable | unavailable | 0 | no eligible pairs |')
+                else:
+                    reliability = 'UNRELIABLE (<30 conversations)' if interval['unreliable'] else '>=30 conversations'
+                    lines.append(f"| {label} | {interval['estimate']:.6f} | "
+                                 f"[{interval['lower']:.6f}, {interval['upper']:.6f}] | {n} | {reliability} |")
             truncation = truncation_stats(rows)
             lines += ['', f"Prompt-truncated share: {truncation['prompt_share']:.4f}; "
                       f"response-truncated share: {truncation['response_share']:.4f}; "

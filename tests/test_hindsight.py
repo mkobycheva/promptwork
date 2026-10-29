@@ -284,3 +284,21 @@ def test_truncation_splits_preserve_missing_nulls():
     assert module.truncation_stats([])['prompt_share'] is None
     missing = [{**rows[0], 'specificity':None}]
     assert module.truncation_stats(missing)['specificity']['mean'] is None
+
+
+def test_cluster_bootstrap_conversation_weights_and_determinism():
+    module = load_summarizer()
+    values, ids = [0.,0.,0.,4.], ['a','a','a','b']
+    first = module.cluster_bootstrap(values, ids, seed=42)
+    assert first == module.cluster_bootstrap(values, ids, seed=42)
+    assert first['estimate'] == 1  # Interaction mean, not mean of cluster means (=2).
+    assert first['lower'] <= 1 <= first['upper']
+    assert first['n_conversations'] == 2 and first['unreliable']
+    share = module.cluster_bootstrap(values, ids, positive_share=True)
+    assert share['estimate'] == .25
+    constant = module.cluster_bootstrap([2.5]*40, [str(i) for i in range(40)])
+    assert constant['estimate'] == constant['lower'] == constant['upper'] == 2.5
+    assert not constant['unreliable']
+    assert module.cluster_bootstrap([],[])['n_conversations'] == 0
+    with pytest.raises(ValueError):
+        module.cluster_bootstrap([float('nan')],['a'])
