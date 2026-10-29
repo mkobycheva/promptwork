@@ -28,7 +28,7 @@ roadmap, see the [technical guide](docs/TECHNICAL.md).
 The Gaussian-only workflow has a recorded real WildChat run on 10 English
 dialogues. The combined pilot supports local CPU/GPU execution;
 existing real outputs need regression comparison and manual evaluation. The latest offline suites passed
-**86 tests at the repository root** and **6 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
+**108 tests at the repository root** and **6 in `demo-andrii/`**. Semantic effectiveness has not yet been established.
 
 ## Install
 
@@ -168,3 +168,31 @@ Its CSV can then be compared with `scripts/compare_combined_runs.py` (no models)
 The observer implementation is HFObserver; its duplicate wrapper was removed.
 Raw observer score-history and observer-truncation JSON fields are no longer
 exported. Probability states and all CSV columns remain available.
+
+## Hindsight axis
+
+`promptwork.hindsight` measures how a user's follow-up changes one measuring
+model's likelihood of a specific logged previous assistant answer:
+`A_j = log p(y_j | x, o) - log p(y_j | x)`. Values are **nats**; named `_bits`
+aggregates divide by ln(2). `log_ratio_sum` is a logged-response log-ratio, not a KL.
+It measures follow-up informativeness for that answer/model, not factual novelty,
+correctness or value to a provider. Logs from other, often stronger, models make
+this an **off-policy** measurement.
+
+The axis uses a fixed hindsight template and cached local models only; it does
+not train, sample or generate. Results depend on wording and model capability.
+Small models may use follow-ups poorly; the unrelated-follow-up null control
+helps assess specificity. `msg_index` matches Gaussian message indices;
+`user_turn_no` matches observer-UIG numbering.
+
+Prepared manual commands (not run during implementation):
+
+```sh
+SMOKE=1 PYTHON=.venv/bin/python DEVICE=mps bash scripts/run_sdpo.sh
+N=100 PYTHON=.venv/bin/python DEVICE=mps bash scripts/run_sdpo.sh
+```
+
+Use separate new run directories for smoke/full runs, or pass the same directory
+to resume a matching completed run. Set `DEVICE=cpu` if needed; leaving DEVICE
+unset lets the backend choose MPS when available, otherwise CPU. See the
+[technical details](docs/TECHNICAL.md#hindsight-axis) for limits and interpretation.

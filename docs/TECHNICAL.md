@@ -50,7 +50,7 @@ Implemented:
 - Local, deterministic per-language selection and seven-config scoring.
 - Offline tests using random vectors, synthetic dialogues, and synthetic parquet.
 
-The latest offline suites passed **86 tests at the repository root** and
+The latest offline suites passed **108 tests at the repository root** and
 **6 in `demo-andrii/`**. Both WildChat scripts compiled,
 and the offline toy runner completed. Local artifacts confirm preparation of shard 0 and a real Gaussian-only
 run on ten English dialogues. The pretrained combined pilot has not been run
@@ -677,6 +677,18 @@ real-world mutual information.
 - Statistical uncertainty and sensitivity analysis for state modes, anchors,
   prior/noise settings, chunk thresholds, and embedding choices.
 
+### Hindsight integration follow-ups (not implemented)
+
+- One dispatcher: `python -m promptwork <cmd>`.
+- Merge demo-andrii into the package and retire examples/ compatibility wrappers.
+- Merge the candidate builders, explicitly resolving repeated-final-answer targets.
+- One pyproject with extras instead of separate environment requirement lists.
+- Consolidate duplicated model-loading conventions into one helper. The new axis
+  deliberately owns its loader and does not add a helper inside observers.
+- Optionally revisit placement of the portable crop fix and thin remaining
+  observer-related duplication during that consolidation. The portable fix is
+  already in HFObserver; no additional observer change is part of this axis.
+
 ### Engineering improvements
 
 - A dependency lock for stronger replication; combined model revisions are
@@ -797,7 +809,7 @@ source JSON; the local manifest records this check. Annotation parquet SHA256:
 
 ### Cleanup verification and manual comparison
 
-Both offline suites currently pass: **86 root tests and 6 demo-andrii tests**.
+Both offline suites currently pass: **108 root tests and 6 demo-andrii tests**.
 HFObserver now owns negative-count cache restoration, including the
 negative-only API regression test. There is no second scoring implementation.
 `validate_observer` and its full-forward oracle remain as preflight/test checks.
@@ -824,3 +836,93 @@ bash scripts/run_real.sh --help
 
 Downloads and real-scoring commands elsewhere in this guide are manual, not
 part of offline verification. Optional neural imports remain lazy in the core.
+
+## Hindsight axis
+
+For a logged assistant answer `y` immediately followed by user message `o`:
+
+```text
+A_j = log p_theta(y_j | x, hindsight(o), y_<j)
+    - log p_theta(y_j | x, y_<j)
+```
+
+Every response token contributes. Units are nats; log_ratio_sum, mean_A and
+mean_abs_A also have `_bits` variants (divide by ln(2)). log_ratio_sum is NOT a
+KL: logged responses are off-policy, not samples from the measuring model.
+The axis measures how informative a follow-up is for a specific answer under a
+specific model. When that model authored the answer this is its view of its own
+answer; here logs often come from other, stronger models. It does not measure
+factual novelty, correctness, usefulness or value to a provider.
+
+History drops empty messages, keeps the last K=5, drops leading assistant
+messages, and must alternate starting/ending with user. Empty responses and
+invalid histories are skipped; empty follow-ups remain. Original msg_index
+matches Gaussian TurnScore.index; user_turn_no counts original user messages,
+including empty ones, and matches observer-UIG numbering.
+
+A single assistant message adds the neutral HINDSIGHT_TEMPLATE before the
+chat-template generation prompt. The template is recorded in the manifest;
+there is no template switch. Reference: arXiv:2603.12273 and
+https://github.com/lasgroup/user_interactions (Apache-2.0). Chat rendering attempts
+enable_thinking=False with TypeError fallback. Both contexts use
+add_special_tokens=False and left truncation (2048 IDs). Response text is
+rstripped, EOS appended, then right-truncated (512 IDs); long responses can lose
+EOS at the cap. Base/hindsight response IDs must be exactly identical. No initial
+tokens are ignored.
+
+The lazy HF backend loads only a local snapshot, with seed, float32, eval/no_grad
+and MPS-if-available/CPU default. Batches have left-padded contexts, right-padded
+responses and explicit mask-derived position IDs. Only response prediction hidden
+states reach lm_head, in chunks of 32 actual tokens; full-sequence vocabulary
+logits are never materialized. --preflight compares variable-length batches with
+individual scores at rtol=atol=1e-4. No model was run during implementation.
+
+CSV records IDs/source/language/indices, n_tokens, log_ratio_sum, mean_A,
+mean_abs_A, sum_pos, signed sum_neg, frac_abs_gt_tau (strictly > tau=.1 nats),
+max_abs_A, base_nll_mean and the three bits variants. n_truncated counts removals
+from both main prompts plus response once; prompt_truncated/response_truncated
+are booleans. With --null-control, a deterministic real follow-up from another
+interaction is used, preferring another conversation and never self-pairing.
+mean_abs_A_null and specificity=mean_abs_A-mean_abs_A_null are added. A single
+interaction has empty null fields and a recorded null_unavailable count. Null
+prompt truncation is counted separately. Labels never enter scoring or filtering.
+
+Template wording and model capability affect results: small models may use the
+follow-up poorly. Null control helps diagnose nonspecific changes, not correctness.
+Consider specificity and base NLL together; a single score is not a semantic
+verdict. Unlike the original paper's setup, we measure without training,
+generation or sampling, cap responses at 512 tokens, and substitute another real
+logged follow-up for the null control.
+
+Selection reuses loaders.selection with Gaussian defaults top_languages=5,
+messages=4–20 and the same language/N/seed rule. selected_hashes.txt is identical
+in format/order. --dump-advantages saves only numeric advantages/offsets, no
+text or token IDs. Manifest records the fixed template (never instantiated text),
+model snapshot/path, limits/K/tau/seed, selection/input checksum, versions/Git,
+precision/device, preflight, counts and wall time. Existing run directories require
+--force; only owned outputs are replaced, unrelated files are preserved.
+
+Prepared manual commands (NOT executed):
+
+```sh
+SMOKE=1 PYTHON=.venv/bin/python DEVICE=mps \
+  bash scripts/run_sdpo.sh results/sdpo/smoke
+N=100 PYTHON=.venv/bin/python DEVICE=mps \
+  bash scripts/run_sdpo.sh results/sdpo/pilot
+python scripts/summarize_sdpo.py results/sdpo/pilot
+```
+
+SMOKE sets N=10 plus preflight. Use new directories or resume matching completed
+runs; incomplete runs need a new directory. DEVICE=cpu is supported; unset DEVICE
+lets the backend choose. Main model is Qwen/Qwen2.5-0.5B-Instruct at
+7ae557604adf67be50417f59c2c2f167def9a775, resolved cached-only. Local snapshot:
+999,586,347 bytes total, 988,097,824 bytes of weights; no download needed.
+SECOND_MODEL=1 requires SECOND_MODEL_REPO and full SECOND_MODEL_REVISION; a missing
+snapshot stops execution before scoring. No second model was selected here.
+
+SUMMARY.md groups each model/run by source, reporting counts, wall time,
+mean/median/p10/p90, specificity/share >0 and truncation share, without text,
+decoded tokens or conversation IDs. Current local suites: 108 root, 6 Andrii;
+the tokenizer-only test skips when its local cache/dependency is absent. Existing
+Gaussian/UIG metric code and observers are unchanged. The consolidation TODOs
+are listed under Work left.
