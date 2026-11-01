@@ -192,7 +192,8 @@ def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
         def to(self,**kwargs):self.dtype=kwargs.get('dtype',self.dtype);return self
         def parameters(self):return iter([types.SimpleNamespace(dtype=self.dtype)])
     class Embedding:
-        def __init__(self,path,device):self.model=Model(device);calls['embed']=path
+        def __init__(self,path,device,batch_size):
+            self.model=Model(device);calls['embed']=path;calls['embed_batch_size']=batch_size
     class Observer:
         def __init__(self,path,**kwargs):
             calls['observer']=(path,kwargs)
@@ -208,7 +209,7 @@ def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
     monkeypatch.setattr(support,'HFObserver',Observer)
     monkeypatch.setattr(support,'cached_snapshot',lambda repo,rev:'/cache/'+repo)
     monkeypatch.setattr(support,'validate_observer',lambda o:calls.update(preflight=True) or {'passed':True})
-    args=types.SimpleNamespace(device='cuda',seed=42,embed_model='embedding',embed_revision='a'*40,
+    args=types.SimpleNamespace(device='cuda',seed=42,embed_batch_size=7,embed_model='embedding',embed_revision='a'*40,
         observer_model='observer',observer_revision='b'*40,dtype=dtype,max_seq_length=512,
         length_norm='mean',max_context_tokens=3000,temperature=1)
     embed,observer,info=support.real_models(args)
@@ -216,6 +217,7 @@ def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
     assert calls['observer'][1]['device']=='cuda' and calls['seed']==42
     assert ('preflight' in calls)==(dtype=='float32')
     assert info['cuda_device']=='synthetic GPU'
+    assert calls['embed_batch_size']==7 and info['embedder']['batch_size']==7
     if dtype!='float32':assert calls['observer'][1]['dtype']==getattr(torch,dtype)
 
 

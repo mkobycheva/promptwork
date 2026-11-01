@@ -205,7 +205,8 @@ def real_models(args):
     embed_path = cached_snapshot(args.embed_model, args.embed_revision)
     observer_path = cached_snapshot(args.observer_model, args.observer_revision)
     dtype = getattr(torch, args.dtype)
-    embedder = SentenceTransformerEmbedder(embed_path, device=device)
+    embedder = SentenceTransformerEmbedder(embed_path, device=device,
+        batch_size=getattr(args, "embed_batch_size", 32))
     embedder.model.to(dtype=torch.float32)
     embedder.model.max_seq_length = args.max_seq_length
     observer = HFObserver(observer_path, device=device, length_norm=args.length_norm,
@@ -221,6 +222,7 @@ def real_models(args):
     return embedder, observer, {
         'embedder': {'repo': args.embed_model, 'revision': args.embed_revision, 'snapshot_path': embed_path,
                      'dtype': str(next(embedder.model.parameters()).dtype), 'device': str(embedder.model.device),
+                     'batch_size': getattr(args, 'embed_batch_size', 32),
                      'normalize_embeddings': True, 'max_seq_length': args.max_seq_length,
                      'prompt_name': None},
         'observer': {'repo': args.observer_model, 'revision': args.observer_revision, 'snapshot_path': observer_path,

@@ -173,6 +173,7 @@ def parse_args():
     ap.add_argument("--screen-top", type=int, default=20)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--sem-low", type=float, help="Explicit bits threshold; otherwise selected-sample median")
+    ap.add_argument("--embed-batch-size", type=int, default=32)
     ap.add_argument("--embed-model", default="Qwen/Qwen3-Embedding-0.6B")
     ap.add_argument("--embed-revision", default="97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3")
     ap.add_argument("--observer-model", default="Qwen/Qwen2.5-0.5B-Instruct")
@@ -195,7 +196,7 @@ def parse_args():
             ap.error(f"Unknown config keys: {sorted(set(config) - allowed)}")
     ap.set_defaults(**{"input_sha256": None, "ig_config": {}, **config})
     args = ap.parse_args()
-    if min(args.limit, args.screen_top, args.max_seq_length, args.max_context_tokens, args.candidate_max_chars) < 1:
+    if min(args.embed_batch_size, args.limit, args.screen_top, args.max_seq_length, args.max_context_tokens, args.candidate_max_chars) < 1:
         ap.error("Sample sizes and token/character limits must be positive")
     if not 0 <= args.min_turns <= args.max_turns:
         ap.error("Require 0 <= min-turns <= max-turns")
