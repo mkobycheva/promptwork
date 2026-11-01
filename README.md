@@ -218,3 +218,16 @@ unchanged. Stdout additionally reports aggregate loaded/eligible counts.
 Numbers from different measuring models or dtypes are not directly comparable.
 Use [colab/combined.ipynb](colab/combined.ipynb) for a manual Qwen3-4B GPU run;
 see [the technical details](docs/TECHNICAL.md#combined-three-axis-run).
+
+## Hindsight positive control
+
+`python -m promptwork.hindsight.controls --model <local-snapshot> --device cuda
+--dtype float16 --run-dir <new-directory>` scores twelve invented English errors
+against explicit corrections, same-topic follow-ups, unrelated text and thanks.
+Character offsets locate error tokens; localization is mean signed advantage on
+error tokens minus that on other response tokens (EOS excluded from both groups).
+The pre-set project criterion, not a literature criterion, is correction
+localization lower than both unrelated and same-topic controls in at least 10/12
+cases for each comparison. CSV values are nats; the summary also gives bits.
+Combined supports `--embed-batch-size 1` for smaller GPUs (default remains 32),
+recorded in the model metadata; no notebook source patch is needed.

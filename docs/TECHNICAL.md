@@ -1007,3 +1007,27 @@ windows are never printed. The notebook installs no project, selects CUDA BF16
 on capability >=8 (otherwise FP16), skips an existing CSV, and displays only PNGs
 and numeric summaries. Upload the source ZIP plus both prepared JSONL files;
 source archiving and GPU execution are manual, not part of offline verification.
+
+### Synthetic hindsight positive control
+
+The packaged `hindsight/controls.json` contains twelve invented English cases,
+each with exactly one marked error and four follow-ups: correction, same_topic,
+unrelated and thanks. Run `python -m promptwork.hindsight.controls --model
+<local-snapshot> --device cuda --dtype float16 --run-dir <new-directory>`.
+Only local weights are loaded. The existing fixed template, 2048/512 token limits,
+EOS rule and response-only float32 log-softmax are reused; no metric defaults change.
+Fast-tokenizer offsets align the marked substring to retained response tokens;
+missing, truncated or ambiguous spans are skipped and reported in the manifest.
+EOS is excluded from the error and other localization groups; overall mean_A and
+mean_abs_A retain the main pipeline's EOS inclusion. Localization is
+mean_A_error_tokens - mean_A_other_tokens. Lower localization under correction is
+the expected direction. The project's own pre-set criterion (not from literature)
+is at least 10/12 paired wins against each of unrelated and same_topic, with all
+12 cases scored; skipped cases cannot shrink the denominator. The summary also
+reports paired wins for larger mean_abs_A against all three controls, plus mean
+and median metrics in nats and bits. controls_manifest.json records template,
+model path, dtype/device/GPU, limits, versions, mapping counts and skips.
+
+Use combined.py's `--embed-batch-size 1` instead of rewriting combined_support.py
+in Colab. The default is unchanged at 32, and models.embedder.batch_size records
+the effective setting in run_manifest.json.
