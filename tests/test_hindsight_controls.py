@@ -69,7 +69,7 @@ def test_offsets_and_eos_exclusion():
 def test_fake_control_direction_counts_and_determinism(tmp_path):
     cases, backend = synthetic_cases(), CorrectionBackend()
     rows, skipped, mapping = score_cases(cases, backend)
-    assert not skipped and len(mapping) == 12 and len(rows) == 48
+    assert not skipped and len(mapping) == 12 and len(rows) == 60
     for row in rows:
         correction = row['followup_type'] == 'correction'
         assert row['mean_A_error_tokens'] == (-1. if correction else 0.)
@@ -111,3 +111,26 @@ def test_cached_fast_tokenizer_mapping():
         ids, _ = response_ids(tokenizer, case['y'])
         error, other = error_mask(tokenizer, case, ids)
         assert error.any() and other.any() and not error[-1] and not other[-1]
+
+
+def test_empty_uses_fixed_block_and_preserves_registered_summary():
+    from promptwork.hindsight.scorer import HINDSIGHT_TEMPLATE, prompt_ids
+    class Recording(CorrectionBackend):
+        def __init__(self):
+            super().__init__()
+            self.prompts = []
+        def token_logprobs(self, prompt_ids, response_ids):
+            self.prompts.append(prompt_ids)
+            return super().token_logprobs(prompt_ids, response_ids)
+    backend = Recording()
+    case = synthetic_cases()[0]
+    rows, _, _ = score_cases([case], backend)
+    expected, _ = prompt_ids(backend.tokenizer, case['messages_x'], '')
+    assert expected in backend.prompts
+    base, _ = prompt_ids(backend.tokenizer, case['messages_x'])
+    assert expected != base
+    block = backend.tokenizer(HINDSIGHT_TEMPLATE.format(followup=''))['input_ids']
+    assert any(expected[i:i+len(block)] == block for i in range(len(expected)))
+    assert rows[-1]['followup_type'] == 'empty' and rows[-1]['mean_A'] == 0.
+    assert summary(rows) == summary([r for r in rows if r['followup_type'] != 'empty'])
+    assert 'PRE-REGISTERED' in summary(rows)

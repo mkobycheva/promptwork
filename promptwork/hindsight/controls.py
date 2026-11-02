@@ -12,7 +12,8 @@ import numpy as np
 from .interactions import Interaction
 from .scorer import HFBackend, HINDSIGHT_TEMPLATE, prepare, batched_logprobs
 
-TYPES = ('correction', 'same_topic', 'unrelated', 'thanks')
+REGISTERED_TYPES = ('correction', 'same_topic', 'unrelated', 'thanks')
+TYPES = (*REGISTERED_TYPES, 'empty')
 METRICS = ('mean_abs_A', 'mean_A_error_tokens', 'mean_A_other_tokens', 'localization')
 
 
@@ -59,14 +60,14 @@ def error_mask(tokenizer, case, ids):
 
 
 def score_cases(cases, backend):
-    """Reuse standard preparation and finite checks; score four controls per case."""
+    """Reuse standard preparation and finite checks; score five controls per case."""
     rows, skipped, mapping = [], [], []
     for case in cases:
         prepared = []
         try:
             for kind in TYPES:
                 interaction = Interaction(case['id'], 'control', 'English', 2, 2,
-                    case['messages_x'], case['y'], case['followups'][kind])
+                    case['messages_x'], case['y'], '' if kind == 'empty' else case['followups'][kind])
                 prepared.append(prepare(interaction, backend.tokenizer))
             ids = prepared[0].response
             assert all(p.response == ids for p in prepared)
@@ -99,10 +100,10 @@ def score_cases(cases, backend):
 
 def summary(rows):
     """Paired sign counts, with a fixed 10-of-12 criterion (not from literature)."""
-    lines = ['# Synthetic control summary', '', 'All CSV metrics are nats; bits = nats / ln(2).', '',
+    lines = ['# Synthetic control summary', '', 'PRE-REGISTERED: original four follow-ups and fixed criterion.', '', 'All CSV metrics are nats; bits = nats / ln(2).', '',
              '| Follow-up | Metric | Mean nats | Median nats | Mean bits | Median bits |',
              '|---|---|---:|---:|---:|---:|']
-    for kind in TYPES:
+    for kind in REGISTERED_TYPES:
         selected = [r for r in rows if r['followup_type'] == kind]
         for metric in METRICS:
             values = [r[metric] for r in selected]
@@ -115,7 +116,7 @@ def summary(rows):
     counts = {}
     lines += ['', '| Comparator | Cases | Correction localization lower | Correction mean_abs_A larger |',
               '|---|---:|---:|---:|']
-    for kind in TYPES[1:]:
+    for kind in REGISTERED_TYPES[1:]:
         pairs = [p for p in paired.values() if 'correction' in p and kind in p]
         lower = sum(p['correction']['localization'] < p[kind]['localization'] for p in pairs)
         larger = sum(p['correction']['mean_abs_A'] > p[kind]['mean_abs_A'] for p in pairs)
