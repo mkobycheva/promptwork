@@ -231,3 +231,12 @@ localization lower than both unrelated and same-topic controls in at least 10/12
 cases for each comparison. CSV values are nats; the summary also gives bits.
 Combined supports `--embed-batch-size 1` for smaller GPUs (default remains 32),
 recorded in the model metadata; no notebook source patch is needed.
+
+The controls run adds an `empty` follow-up without editing the invented cases,
+to measure the effect of the fixed hindsight block alone.
+Pass `--dump-tokens` to write synthetic-only `controls_tokens.csv` (including
+separately flagged EOS rows), then run `python scripts/analyze_controls.py --input
+<run-dir>/controls_tokens.csv` for position buckets, prefix-drop/raw/NET localization,
+paired sign counts, length correlations and error-token diagnostics.
+The resulting `controls_exploratory.md` is EXPLORATORY and separate from the
+PRE-REGISTERED four-follow-up summary and its unchanged 10/12 criterion.

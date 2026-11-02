@@ -1031,3 +1031,12 @@ model path, dtype/device/GPU, limits, versions, mapping counts and skips.
 Use combined.py's `--embed-batch-size 1` instead of rewriting combined_support.py
 in Colab. The default is unchanged at 32, and models.embedder.batch_size records
 the effective setting in run_manifest.json.
+
+The controls run adds an `empty` follow-up without editing the invented cases,
+to measure the effect of the fixed hindsight block alone.
+Pass `--dump-tokens` to write synthetic-only `controls_tokens.csv` (including
+separately flagged EOS rows), then run `python scripts/analyze_controls.py --input
+<run-dir>/controls_tokens.csv` for position buckets, prefix-drop/raw/NET localization,
+paired sign counts, length correlations and error-token diagnostics.
+The resulting `controls_exploratory.md` is EXPLORATORY and separate from the
+PRE-REGISTERED four-follow-up summary and its unchanged 10/12 criterion.
