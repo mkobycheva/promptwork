@@ -14,6 +14,8 @@ from .scorer import HFBackend, HINDSIGHT_TEMPLATE, prepare, batched_logprobs
 
 REGISTERED_TYPES = ('correction', 'same_topic', 'unrelated', 'thanks')
 TYPES = (*REGISTERED_TYPES, 'empty')
+TOKEN_FIELDS = ('case_id', 'followup_type', 'token_index', 'is_eos', 'token_string',
+                'is_error_token', 'logp_base', 'logp_hind', 'A', 'followup_n_tokens')
 METRICS = ('mean_abs_A', 'mean_A_error_tokens', 'mean_A_other_tokens', 'localization')
 
 
@@ -59,7 +61,7 @@ def error_mask(tokenizer, case, ids):
     return np.array(error), np.array(other)
 
 
-def score_cases(cases, backend):
+def score_cases(cases, backend, *, token_rows=None):
     """Reuse standard preparation and finite checks; score five controls per case."""
     rows, skipped, mapping = [], [], []
     for case in cases:
@@ -95,6 +97,16 @@ def score_cases(cases, backend):
             if not all(math.isfinite(v) for v in row.values() if isinstance(v, float)):
                 raise ValueError('Non-finite control metrics for case ' + case['id'])
             rows.append(row)
+            if token_rows is not None:
+                followup = '' if kind == 'empty' else case['followups'][kind].strip()
+                length = len(backend.tokenizer(followup, add_special_tokens=False)['input_ids'])
+                strings = backend.tokenizer.convert_ids_to_tokens(ids)
+                for j, (token, string) in enumerate(zip(ids, strings)):
+                    token_rows.append(dict(case_id=case['id'], followup_type=kind,
+                        token_index=j, is_eos=token == backend.tokenizer.eos_token_id,
+                        token_string=string, is_error_token=bool(error[j]),
+                        logp_base=float(values[0][j]), logp_hind=float(value[j]),
+                        A=float(advantages[j]), followup_n_tokens=length))
     return rows, skipped, mapping
 
 
@@ -128,23 +140,30 @@ def summary(rows):
     return '\n'.join(lines)
 
 
-def write_results(run_dir, backend, *, force=False, metadata=None, cases=None):
+def write_results(run_dir, backend, *, force=False, metadata=None, cases=None, dump_tokens=False):
     """Write deterministic numeric outputs; refuse existing directories by default."""
     path = Path(run_dir)
     if path.exists() and not force:
         raise FileExistsError('Run directory exists; use --force')
-    rows, skipped, mapping = score_cases(load_cases() if cases is None else cases, backend)
+    token_rows = [] if dump_tokens else None
+    rows, skipped, mapping = score_cases(load_cases() if cases is None else cases, backend,
+                                          token_rows=token_rows)
     path.mkdir(parents=True, exist_ok=True)
     fields = ['case_id', 'followup_type', 'n_tokens', 'mean_A', *METRICS]
     with (path / 'controls.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
+    if dump_tokens:
+        with (path / 'controls_tokens.csv').open('w', newline='', encoding='utf-8') as stream:
+            writer = csv.DictWriter(stream, fieldnames=TOKEN_FIELDS)
+            writer.writeheader()
+            writer.writerows(token_rows)
     (path / 'controls_SUMMARY.md').write_text(summary(rows), encoding='utf-8')
     manifest = {'template':HINDSIGHT_TEMPLATE, 'k_messages':5, 'append_eos':True,
                 'max_prompt_tokens':2048, 'max_response_tokens':512,
                 'criterion':{'minimum':10, 'denominator':12, 'comparators':['unrelated','same_topic']},
-                'csv_units':'nats', 'n_cases_scored':len(mapping), 'skipped':skipped,
+                'csv_units':'nats', 'dump_tokens':dump_tokens, 'followup_types':list(TYPES), 'n_cases_scored':len(mapping), 'skipped':skipped,
                 'mapping':mapping, **(metadata or {})}
     (path / 'controls_manifest.json').write_text(json.dumps(manifest, indent=2, allow_nan=False)+'\n', encoding='utf-8')
     print(f'Cases scored: {len(mapping)}; skipped: {len(skipped)}')
@@ -160,6 +179,8 @@ def main(argv=None):
     parser.add_argument('--dtype', choices=('float32','float16','bfloat16'), default='float32')
     parser.add_argument('--run-dir', required=True)
     parser.add_argument('--force', action='store_true')
+    parser.add_argument('--dump-tokens', action='store_true',
+                        help='Write synthetic response token diagnostics (including separate EOS rows)')
     args = parser.parse_args(argv)
     if Path(args.run_dir).exists() and not args.force:
         parser.error('Run directory exists; use --force')
@@ -182,7 +203,7 @@ def main(argv=None):
             versions[package] = version(package)
         except PackageNotFoundError:
             versions[package] = None
-    write_results(args.run_dir, backend, force=args.force, metadata={
+    write_results(args.run_dir, backend, force=args.force, dump_tokens=args.dump_tokens, metadata={
         'model_path':str(path), 'snapshot':path.name, 'dtype':args.dtype, 'device':args.device,
         'gpu_name':torch.cuda.get_device_name() if args.device == 'cuda' else None,
         'versions':versions})
