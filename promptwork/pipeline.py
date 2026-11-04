@@ -145,7 +145,7 @@ def parse_args(argv=None, axes=None):
     if args.jsonl:
         # Relative experiment paths are consistently relative to the repo root.
         path = Path(args.jsonl)
-        args.jsonl = str((path if path.is_absolute() else ROOT.parent / path).resolve())
+        args.jsonl = str((path if path.is_absolute() else Path.cwd() / path).resolve())
         if not args.language or args.language.casefold() == "all" or "," in args.language:
             ap.error("JSONL runs need one explicit --language; run other languages separately")
     return args
@@ -272,7 +272,7 @@ def run_experiment(args, out_dir, manifest):
             'gpu_name':models.get('cuda_device'), 'torch':manifest['versions']['torch'],
             'transformers':manifest['versions']['transformers'],
             'observer_model_path':models.get('observer',{}).get('snapshot_path') if args.real else None,
-            'embedding_model_path':models.get('embedder',{}).get('snapshot_path') if args.real else None}
+            'embedding_model_path':(models.get('embedder') or {}).get('snapshot_path') if args.real else None}
         manifest['hindsight'] = hs_info
         write_json(out_dir / 'run_manifest.json', manifest)
         print('Hindsight summary: ' + json.dumps(hs_info['summary'],allow_nan=False))
@@ -319,7 +319,7 @@ def run_experiment(args, out_dir, manifest):
 
 def main(argv=None, axes=None):
     args = parse_args(argv, axes)
-    out_dir = Path(args.run_dir) if args.run_dir else ROOT.parent / "results/combined" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    out_dir = Path(args.run_dir) if args.run_dir else Path.cwd() / "results/combined" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     if args.resume and resume_completed(out_dir,args,args.jsonl):
         return 0
     started = time.monotonic()
