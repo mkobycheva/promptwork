@@ -1,6 +1,6 @@
 """Formula checks against numbers from the papers."""
 
-from pwmeter import metrics as M
+from promptwork import observer as M
 
 
 def test_entropy_uniform():

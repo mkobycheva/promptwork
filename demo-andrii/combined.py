@@ -31,8 +31,8 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))  # Mariia's `promptwork` package at the repo root
 
 from promptwork import HashingEmbedder, IGConfig, score_dialogue  # noqa: E402
-from pwmeter import Candidate, KeywordObserver, analyze  # noqa: E402
-from pwmeter.analyze import INFO_BITS  # noqa: E402
+from promptwork.observer import Candidate, KeywordObserver, analyze  # noqa: E402
+from promptwork.observer import INFO_BITS  # noqa: E402
 from combined_support import (select_jsonl, sha256_file, write_json, source_provenance,
                               versions, real_models, AuditedEmbedder, checked_analyze,
                               HS_COLUMNS, hindsight_for_judged, hindsight_summary, rank_correlation)  # noqa: E402
@@ -343,7 +343,7 @@ def run_experiment(args, out_dir, manifest):
     print(f"Spearman(sem_bits, UIG_bits) = {rho:.2f} (rank correlation; a low value alone does not establish complementary axes)")
     manifest["spearman"] = float(rho) if math.isfinite(rho) else None
     if not args.jsonl:
-        from pwmeter.metrics import delta_acc
+        from promptwork.observer import delta_acc
         print("repair - corruption:", delta_acc(init, final))
     plot(df, sem_low, out_dir)
     if args.hindsight:

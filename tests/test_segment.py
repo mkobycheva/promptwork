@@ -1,5 +1,5 @@
 import pytest
-from promptwork.segment import split_evidence
+from promptwork.gaussian.segment import split_evidence
 
 
 @pytest.mark.parametrize('text,expected', [
@@ -60,7 +60,7 @@ def test_requested_no_example():
 
 
 def test_dialogue_passes_joining_config(monkeypatch):
-    import promptwork.scoring as scoring
+    import promptwork.gaussian.scoring as scoring
     from promptwork import HashingEmbedder, IGConfig
 
     class NoUpdatePosterior:

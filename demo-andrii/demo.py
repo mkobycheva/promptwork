@@ -10,7 +10,8 @@ from promptwork.loaders import read_jsonl, load_fixtures
 
 import pandas as pd
 
-from pwmeter import Candidate, KeywordObserver, analyze, metrics
+from promptwork.observer import Candidate, KeywordObserver, analyze
+from promptwork import observer as metrics
 
 ROOT = Path(__file__).parent
 OUT = ROOT / "results"
@@ -74,7 +75,7 @@ def main():
     OUT.mkdir(exist_ok=True)
 
     if args.hf:
-        from pwmeter import HFObserver
+        from promptwork.observer import HFObserver
         observer = HFObserver(args.model)
         print(f"observer: {args.model} on {observer.device}")
     else:
@@ -84,11 +85,11 @@ def main():
     all_rows, initial, final = [], [], []
 
     if args.jsonl:
-        from pwmeter.wildchat import candidates_from_conversation
+        from promptwork.observer import candidates_for_messages
         if args.hf:
             observer.length_norm = "mean"  # long candidates: compare per-token log-prob
         for i, conv in enumerate(read_jsonl(args.jsonl, limit=args.limit)):
-            cands, z = candidates_from_conversation(conv["turns"])
+            cands, z = candidates_for_messages(conv["turns"])
             if len(cands) < 2:
                 continue
             df, s = run_one(conv["id"], conv["turns"], cands, z, observer)

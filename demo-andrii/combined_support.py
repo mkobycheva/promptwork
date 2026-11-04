@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from promptwork.loaders.reader import read_jsonl
 from promptwork.loaders.selection import select_metadata
-from pwmeter.observers import Candidate, HFObserver
+from promptwork.observer import Candidate, HFObserver, candidates_for_messages
 
 
 def sha256_file(path):
@@ -35,22 +35,6 @@ def write_json(path, value):
     temporary = path.with_suffix(path.suffix + '.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + '\n', encoding='utf-8')
     temporary.replace(path)
-
-
-def candidates_for_messages(messages, max_chars=300):
-    """Distinct answer prefixes; target indexes the actual final nonempty reply.
-
-    Final-answer reference is a proxy on WildChat, not independently verified gold.
-    """
-    texts, last = [], None
-    for message in messages:
-        if message['role'] == 'assistant':
-            text = message['content'].strip()[:max_chars]
-            if text:
-                if text not in texts:
-                    texts.append(text)
-                last = texts.index(text)
-    return [Candidate(text=text) for text in texts], last
 
 
 def select_jsonl(path, language, n, seed, min_turns=4, max_turns=20, max_chars=300):
@@ -244,7 +228,7 @@ class NonFiniteScores(ValueError):
 
 def checked_analyze(messages, candidates, target, observer, conversation_id):
     """Check each observer score vector before downstream metric calculations."""
-    from pwmeter import analyze
+    from promptwork.observer import analyze
     original = observer.scores
     def checked(*args, **kwargs):
         values = original(*args, **kwargs)

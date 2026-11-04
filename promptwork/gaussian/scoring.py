@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Mapping, Sequence
 import numpy as np
 from .core import GaussianPosterior
-from .embedders import Embedder
+from ..embedders import Embedder
 from .segment import split_evidence
 
 

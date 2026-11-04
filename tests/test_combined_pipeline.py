@@ -233,7 +233,7 @@ def test_nonfinite_observer_scores_name_conversation_and_restore(value):
 
 
 def test_qwen25_thinking_keyword_preserves_prompt_ids():
-    from pwmeter.observers import PROBE_EN
+    from promptwork.observer import PROBE_EN
     cache=Path.home()/'.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775'
     if not cache.is_dir():pytest.skip('Pinned tokenizer not cached')
     transformers=pytest.importorskip('transformers')
