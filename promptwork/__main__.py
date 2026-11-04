@@ -13,9 +13,15 @@ def main(argv=None):
     command = parser.parse_args(argv[:1]).command
     rest = argv[1:]
     if command == 'prepare':
+        if not rest or rest[0] in ('-h','--help'):
+            print('Usage: python -m promptwork prepare {wildchat|wildfeedback|wildfeedback-curated|models} [flags]')
+            return 0
+        if rest and rest[0]=='models':
+            from .models import prepare_main
+            return prepare_main(rest[1:])
         sources = {'wildchat':'wildchat','wildfeedback':'wildfeedback','wildfeedback-curated':'wildfeedback_curated'}
         if not rest or rest[0] not in sources:
-            parser.error('prepare needs wildchat, wildfeedback or wildfeedback-curated')
+            parser.error('prepare needs wildchat, wildfeedback, wildfeedback-curated or models')
         from importlib import import_module
         return import_module('.loaders.'+sources[rest[0]],'promptwork').main(rest[1:])
     if command == 'score':
@@ -26,11 +32,16 @@ def main(argv=None):
         if len(set(chosen)) != len(chosen) or not set(chosen) <= {'gaussian','observer','hindsight'}:
             parser.error('--axes is a comma-separated subset of gaussian,observer,hindsight')
         if set(chosen) == {'gaussian'}:
-            from .gaussian_run import gaussian_main
-            return gaussian_main(remaining)
+            from .pipeline import gaussian_main
+            if not any(a=='--run-dir' or a.startswith('--run-dir=') for a in remaining) and not any(a in ('--help','-h') for a in remaining):
+                from datetime import datetime,timezone
+                remaining += ['--run-dir','results/'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')]
+            from .reporting import run_logged
+            return run_logged(gaussian_main,remaining)
         if set(chosen) == {'hindsight'}:
             from .hindsight.cli import main as score_hindsight
-            return score_hindsight(remaining)
+            from .reporting import run_logged
+            return run_logged(score_hindsight,remaining)
         from .pipeline import main as score
         return score(remaining, axes=chosen)
     if command == 'controls':

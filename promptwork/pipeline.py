@@ -1,14 +1,9 @@
-"""Reproducible combined pilot: local JSONL -> sample -> sem_bits -> selected UIG.
+"""Shared file-scoring orchestration; formulas remain in the axis modules.
 
-    python combined.py                         # all toy scenarios, new run directory
-    python combined.py --config ../configs/combined_pilot.json   # same sample, toy models
-    python combined.py --config ../configs/combined_pilot.json --real  # cached models only
-    python combined.py --config ../configs/combined_pilot.json --real --select random --screen-top 2
-
---limit is a per-language random sample from ALL eligible rows, not the first N.
-One explicit language per JSONL run. Scenario mode always judges all scenarios.
-length_norm=mean is shared by both formats; UIG uses its induced candidate
-probabilities. WildChat's last assistant answer is a proxy, not verified truth.
+Use python -m promptwork score --axes gaussian,observer[,hindsight].
+--limit is a random eligible sample size, not a prefix. The final assistant
+candidate is a reference proxy, not verified truth; default figures and legacy
+CSV artifacts retain their original definitions.
 """
 from __future__ import annotations
 
@@ -36,7 +31,7 @@ from .observer import (Candidate, KeywordObserver, HFObserver, analyze, INFO_BIT
     candidates_for_messages)
 from .loaders.selection import select_for_observer as select_jsonl
 from .reporting import (sha256_file, write_json, source_provenance, versions, Tee,
-    rank_correlation, hindsight_summary, HS_COLUMNS, write_turns)
+    rank_correlation, hindsight_summary, HS_COLUMNS, write_turns, resume_completed)
 from .models import cached_snapshot, load_language_model, load_embedder, device_name
 from .embedders import AuditedEmbedder
 from .plotting import plot, plot_three_axes, _scatter_groups, COMBINED_LABELS
@@ -236,7 +231,7 @@ def run_experiment(args, out_dir, manifest):
         raise ValueError("Embedding vectors are not L2-normalized")
     write_json(out_dir / "run_manifest.json", manifest)
     print(f"screened {len(convs)} conversations, judging {len(chosen)}")
-    rows, init, final = [], [], []
+    rows, init, final, full_rows = [], [], [], []
     with (out_dir / "review.jsonl").open("w", encoding="utf-8") as review:
         for index, c in enumerate(chosen, 1):
             print(f'judging {index}/{len(chosen)}: {c["id"]}', flush=True)
@@ -256,6 +251,7 @@ def run_experiment(args, out_dir, manifest):
                                     if "gaussian" in args.axes else df["label"])
             if args.no_text:
                 df["user_text"] = ""
+            full_rows.extend(df.drop(columns=['user_text','top1_after_user','top1_after_model']).to_dict(orient='records'))
             rows.append(df[COLUMNS])
             init.append(summ["initial_correct"])
             final.append(summ["final_correct"])
@@ -301,8 +297,10 @@ def run_experiment(args, out_dir, manifest):
         df.to_csv(temporary, index=False)
         temporary.replace(out_dir / "combined_turns.csv")
     by_id = {c['id']: c for c in chosen}
+    full_lookup = {(r['conversation'],int(r['turn'])):r for r in full_rows}
     canonical = []
     for row in df.to_dict(orient='records'):
+        row = {**full_lookup[row['conversation'],int(row['turn'])],**row}
         c = by_id[row['conversation']]
         indices = [i for i,m in enumerate(c['messages']) if m['role']=='user']
         canonical.append({'conversation_id':row['conversation'], 'source':c.get('source','fixture'),
@@ -322,16 +320,8 @@ def run_experiment(args, out_dir, manifest):
 def main(argv=None, axes=None):
     args = parse_args(argv, axes)
     out_dir = Path(args.run_dir) if args.run_dir else ROOT.parent / "results/combined" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    if args.resume and (out_dir/'run_manifest.json').exists():
-        previous = json.loads((out_dir/'run_manifest.json').read_text())
-        current = {k:v for k,v in vars(args).items() if k not in ('resume','run_dir')}
-        recorded = {k:v for k,v in previous.get('parameters',{}).items() if k not in ('resume','run_dir')}
-        if previous.get('status')=='completed' and current==recorded and (out_dir/'turns.csv').is_file():
-            if args.jsonl and sha256_file(args.jsonl) != previous['input']['sha256']:
-                raise ValueError('Input changed since completed run')
-            print('Completed matching run skipped.')
-            return 0
-        raise ValueError('Run is incomplete or parameters differ; use a new directory')
+    if args.resume and resume_completed(out_dir,args,args.jsonl):
+        return 0
     started = time.monotonic()
     out_dir.mkdir(parents=True, exist_ok=False)
     manifest = {"status": "running", "utc_timestamp": datetime.now(timezone.utc).isoformat(),
@@ -483,3 +473,178 @@ def score_without_observer(args, out_dir, manifest):
     manifest['hindsight'] = diagnostics
     manifest['embedding_norms'] = embedder.stats()
     print(f'Scored {len(conversations)} conversations; {len(canonical)} user turns; {len(rows)} hindsight interactions.')
+
+from collections import Counter, defaultdict
+import csv
+import subprocess
+from .loaders.schema import to_disk
+from .loaders.selection import select_rows, select_dialogues as select_conversations
+
+CONFIGS = {f'{state}|{relevance}':IGConfig(state_roles=state,user_relevance=relevance)
+           for state in ('both','user_only') for relevance in ('none','first_user','previous_assistant')}
+CONFIGS['assistant_only|paper'] = IGConfig(state_roles='assistant_only',keep_short_turns=False)
+def version(name):
+    from importlib import metadata
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+class CachingEmbedder:
+    def __init__(self, base):
+        self.base, self.cache = base, {}
+
+    def embed(self, texts):
+        missing = [text for text in dict.fromkeys(texts) if text not in self.cache]
+        if missing:
+            self.cache.update(zip(missing, self.base.embed(missing)))
+        return np.stack([self.cache[text] for text in texts])
+
+
+def select_gaussian_dialogues(path, languages='all', n_per_language=25, top_languages=5,
+                     seed=42, min_turns=4, max_turns=20):
+    """Legacy return shape for the Gaussian runner and existing callers."""
+    rows, used = select_conversations(path, languages, n_per_language, top_languages,
+                                      seed, min_turns, max_turns)
+    return [to_disk(row) for row in rows], used
+
+
+def gaussian_main(argv=None):
+    parser = argparse.ArgumentParser(description='Score local WildChat JSONL by language.')
+    parser.add_argument('--input', help='Prepared JSONL; required unless --toy')
+    parser.add_argument('--toy', action='store_true')
+    parser.add_argument('--resume',action='store_true')
+    parser.add_argument('--languages', default='all')
+    parser.add_argument('--top-languages', type=int, default=5)
+    parser.add_argument('--n-per-language', type=int, default=25)
+    parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--min-turns', type=int, default=4)
+    parser.add_argument('--max-turns', type=int, default=20)
+    parser.add_argument('--model', default='Qwen/Qwen3-Embedding-0.6B')
+    parser.add_argument('--device',choices=('auto','cpu','cuda','mps'),default=None)
+    parser.add_argument('--embed-batch-size',type=int,default=32)
+    parser.add_argument('--revision',default='97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3')
+    parser.add_argument('--max-seq-length', type=int, default=512)
+    parser.add_argument('--no-text', action='store_true')
+    parser.add_argument('--run-dir', default=None)
+    args = parser.parse_args(argv)
+    if not args.toy and not args.input:
+        parser.error('--input is required unless --toy')
+    if args.embed_batch_size < 1 or args.n_per_language < 1 or args.top_languages < 1 or args.max_seq_length < 1 or \
+            not 0 <= args.min_turns <= args.max_turns:
+        parser.error('Require positive counts/max-seq-length and 0 <= min-turns <= max-turns')
+    run_dir = Path(args.run_dir or ('results/' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')))
+    if args.resume and resume_completed(run_dir,args,args.input if not args.toy else None):
+        return 0
+    started = time.monotonic()
+    run_dir.mkdir(parents=True, exist_ok=False)
+    if args.toy:
+        print('WARNING: HashingEmbedder results are TOY-ONLY and not semantically meaningful.')
+        rows = [{'conversation_hash': row['id'], 'language': row['language'],
+                 'turns': row['turns']} for row in load_fixtures() if 'candidates' not in row]
+        input_path = run_dir / 'toy_input.jsonl'
+        input_path.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows), encoding='utf-8')
+    else:
+        input_path = Path(args.input)
+    selected, languages = select_gaussian_dialogues(input_path, args.languages, args.n_per_language,
+                                            args.top_languages, args.seed, args.min_turns, args.max_turns)
+    print(f'Selected {len(selected)} dialogues; languages: {languages}')
+    snapshot_commit = None
+    embedder = None
+    if selected:
+        if args.toy:
+            base = HashingEmbedder()
+        else:
+            is_local = Path(args.model).expanduser().is_dir()
+            model_path = cached_snapshot(args.model,args.revision)
+            snapshot_commit = None if is_local else Path(model_path).name
+            base = load_embedder(model_path,device=args.device,batch_size=args.embed_batch_size,
+                                 max_seq_length=args.max_seq_length)
+        embedder = CachingEmbedder(base)
+    (run_dir / 'selected_hashes.txt').write_text(
+        ''.join(f'{row["conversation_hash"]}\t{row["language"]}\n' for row in selected), encoding='utf-8')
+    canonical = []
+    summary = defaultdict(lambda: {'count': 0, 'total': 0.0, 'user_ig': 0.0, 'user_chunks': 0, 'silenced': 0})
+    norm_count, norm_sum, norm_min, norm_max = 0, 0.0, None, None
+    with (run_dir / 'wildchat_scores.csv').open('w', newline='', encoding='utf-8') as df, \
+         (run_dir / 'wildchat_turns.csv').open('w', newline='', encoding='utf-8') as tf:
+        dialogue_writer, turn_writer = csv.writer(df), csv.writer(tf)
+        dialogue_writer.writerow(['conversation_id', 'language', 'n_turns', 'config', 'total', 'user_ig',
+                                   'assistant_ig', 'user_share', 'n_user_turns', 'n_assistant_turns'])
+        turn_writer.writerow(['conversation_id', 'language', 'config', 'turn_index', 'role', 'n_chunks',
+                              'n_active_chunks', 'mean_weight', 'ig', 'cumulative_ig', 'text_prefix'])
+        for row in selected:
+            conv_id, language, turns = row['conversation_hash'], row['language'], row['turns']
+            counts = Counter(turn['role'] for turn in turns)
+            for name, config in CONFIGS.items():
+                result = score_dialogue(turns, embedder, config)
+                by = result.by_role()
+                dialogue_writer.writerow([conv_id, language, len(turns), name, f'{result.total:.4f}',
+                                          f'{by["user"]:.4f}', f'{by["assistant"]:.4f}', f'{result.user_share:.4f}',
+                                          counts['user'], counts['assistant']])
+                stats = summary[language, name]
+                stats['count'] += 1
+                stats['total'] += result.total
+                stats['user_ig'] += by['user']
+                for turn in result.turns:
+                    prefix = '' if args.no_text else turns[turn.index]['content'][:80].replace('\n', ' ').replace('\r', ' ')
+                    weight = sum(turn.weights) / turn.n_chunks if turn.n_chunks else 0.0
+                    turn_writer.writerow([conv_id, language, name, turn.index, turn.role, turn.n_chunks,
+                                          turn.n_active_chunks, f'{weight:.4f}', f'{turn.ig:.4f}',
+                                          f'{turn.cumulative_ig:.4f}', prefix])
+                    if turn.role == 'user':
+                        canonical.append({'conversation_id':conv_id,'source':row.get('source','fixture' if args.toy else 'wildchat'),
+                            'language':language,'msg_index':turn.index,
+                            'user_turn_no':sum(t['role']=='user' for t in turns[:turn.index+1]),
+                            'config':name,'sem_bits':turn.ig / np.log(2),
+                            'n_chunks':turn.n_chunks,'n_active_chunks':turn.n_active_chunks,
+                            'mean_weight':weight,'ig_nats':turn.ig,'cumulative_ig_nats':turn.cumulative_ig})
+                    if turn.role == 'user' and turn.n_chunks:
+                        stats['user_chunks'] += 1
+                        stats['silenced'] += turn.n_active_chunks == 0
+            for vec in embedder.cache.values():
+                norm = float(np.linalg.norm(vec))
+                norm_count += 1
+                norm_sum += norm
+                norm_min = norm if norm_min is None else min(norm_min, norm)
+                norm_max = norm if norm_max is None else max(norm_max, norm)
+            embedder.cache.clear()
+    norms = {'count': norm_count, 'min': norm_min, 'mean': norm_sum / norm_count if norm_count else None, 'max': norm_max}
+    if norm_count:
+        print(f'Embedding norms: min={norm_min:.3f} mean={norms["mean"]:.3f} max={norm_max:.3f}')
+    else:
+        print('Embedding norms: no evidence embedded')
+    print('Summary by language and config (no pooled average):')
+    for language in languages:
+        for name, config in CONFIGS.items():
+            stats = summary[language, name]
+            if not stats['count']:
+                print(f'{language} | {name}: no dialogues scored')
+                continue
+            line = (f'{language} | {name}: mean total={stats["total"] / stats["count"]:.4f} '
+                    f'mean user_ig={stats["user_ig"] / stats["count"]:.4f}')
+            if config.user_relevance != 'none':
+                line += (f' silenced user share={stats["silenced"] / stats["user_chunks"]:.4f}'
+                         if stats['user_chunks'] else ' silenced user share=n/a')
+            print(line)
+    try:
+        commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = None
+    write_turns(run_dir,canonical)
+    manifest = {'parameters':vars(args),'status':'completed','axes':['gaussian'],'wall_seconds':time.monotonic()-started,'input_path': str(input_path.resolve()), 'input_sha256': sha256_file(input_path),
+                'languages_used': languages, 'n_per_language': args.n_per_language, 'seed': args.seed,
+                'filters': {'languages': args.languages, 'top_languages': args.top_languages,
+                            'min_turns': args.min_turns, 'max_turns': args.max_turns},
+                'model_name': 'HashingEmbedder' if args.toy else args.model,
+                'max_seq_length': args.max_seq_length, 'embed_batch_size':args.embed_batch_size, 'model_snapshot_commit': snapshot_commit,
+                'configs': {name: asdict(config) for name, config in CONFIGS.items()},
+                'versions': {name: version(name) for name in ['numpy', 'sentence_transformers', 'torch', 'promptwork']},
+                'promptwork_git_commit': commit, 'embedding_norms': norms,
+                'no_text': args.no_text, 'toy': args.toy,
+                'utc_timestamp': datetime.now(timezone.utc).isoformat()}
+    (run_dir / 'run_manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    print(f'Wrote run artifacts to {run_dir}')
+

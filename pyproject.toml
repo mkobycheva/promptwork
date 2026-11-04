@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "promptwork"
 version = "0.1.0"
-description = "Gaussian information gain for multi-turn dialogues"
+description = "Gaussian, observer-UIG and hindsight measurements for dialogues"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
 
@@ -13,6 +13,8 @@ dependencies = ["numpy>=1.24"]
 st = ["sentence-transformers"]
 dev = ["pytest>=7"]
 data = ["huggingface_hub", "pyarrow"]
+neural = ["torch>=2.2", "transformers>=4.51,<6", "sentence-transformers>=3,<7", "huggingface_hub"]
+analysis = ["pandas>=2", "scipy", "matplotlib"]
 
 [tool.setuptools.packages.find]
 include = ["promptwork*"]

@@ -406,42 +406,19 @@ def test_requested_preflight_records_setup_failure_even_without_interactions(mon
     assert manifest['status']=='failed'
 
 
-def test_smoke_runner_rejects_false_preflight_from_stub_cli(tmp_path):
-    # This interpreter stub never imports HF or constructs a model. It deliberately
-    # simulates a misbehaving CLI that exits zero despite a failed preflight.
-    fake=tmp_path/'fake_python'
-    fake.write_text('#!/usr/bin/env python3\n'+r'''
-import json,os,subprocess,sys
-from pathlib import Path
-args=sys.argv[1:];real=os.environ['SDPO_TEST_PYTHON']
-if args[0]=='-':
-    code=sys.stdin.read()
-    if 'snapshot_download' in code:
-        Path(args[1]).write_text(json.dumps({'main':{'path':os.environ['SDPO_TEST_MODEL']}}))
-        raise SystemExit(0)
-    if 'preflight' in code and 'outcome' in code:
-        raise SystemExit(subprocess.run([real,*args],input=code,text=True,timeout=10).returncode)
-elif args[0]=='-c':
-    raise SystemExit(subprocess.run([real,*args],timeout=10).returncode)
-elif args[:2]==['-m','promptwork.hindsight']:
-    out=Path(args[args.index('--run-dir')+1]);out.mkdir()
-    assert args[args.index('--n-per-language')+1]=='10'
-    assert '--preflight' in args
-    (out/'run_manifest.json').write_text(json.dumps({'status':'completed',
-        'preflight':{'passed':False,'max_abs_difference':.5}}))
-    raise SystemExit(0)
-elif args[0]=='scripts/summarize_sdpo.py':
-    raise SystemExit(subprocess.run([real,*args],timeout=10).returncode)
-raise SystemExit(99)
-''')
-    fake.chmod(0o755);source=tmp_path/'input.jsonl';source.write_text('{}\n')
+def test_unified_cli_rejects_failed_smoke_preflight(monkeypatch,tmp_path):
+    from promptwork.__main__ import main
+    source=tmp_path/'input.jsonl'
+    rows=[{'conversation_hash':'a','language':'English',
+           'turns':conversation()['turns']}]
+    source.write_text(''.join(json.dumps(r)+'\n' for r in rows))
     model=tmp_path/'model';model.mkdir();out=tmp_path/'output'
-    env={**os.environ,'PYTHON':str(fake),'SMOKE':'1','SECOND_MODEL':'0','DEVICE':'cpu',
-         'WILDCHAT_INPUT':str(source),'WILDFEEDBACK_INPUT':str(source),
-         'SDPO_TEST_PYTHON':sys.executable,'SDPO_TEST_MODEL':str(model),'HF_HUB_OFFLINE':'1'}
-    root=Path(__file__).resolve().parents[1]
-    result=subprocess.run(['bash','scripts/run_sdpo.sh',str(out)],cwd=root,env=env,
-                          capture_output=True,text=True,timeout=30)
-    assert result.returncode==1
-    assert 'SMOKE preflight was not confirmed as passed.' in (out/'main_wildchat.stderr.log').read_text()
-    assert not (out/'main_wildfeedback').exists()
+    monkeypatch.setattr(cli,'HFBackend',lambda **kw: FakeBackend())
+    monkeypatch.setattr(cli,'preflight',lambda *args:{'passed':False,'max_abs_difference':.5})
+    with pytest.raises(RuntimeError,match='preflight did not pass'):
+        main(['score','--axes','hindsight','--input',str(source),'--model',str(model),
+              '--run-dir',str(out),'--n-per-language','10','--preflight'])
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['status']=='failed' and manifest['preflight']['passed'] is False
+    assert manifest['preflight']['max_abs_difference']==.5
+    assert not (out/'hindsight_interactions.csv').exists()

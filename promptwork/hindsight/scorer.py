@@ -72,15 +72,15 @@ class FakeBackend:
 class HFBackend:
     """Offline local snapshot; no embedding model, generation, cache or training.
 
-    Local-loading conventions intentionally duplicate the existing observer setup.
-    Consolidating loaders is a follow-up; this package does not import observers.
+    Local loading is shared through promptwork.models; this backend does not
+    import the observer or create a second copy when given a loaded model.
     """
-    def __init__(self, model_path, device=None, seed=42):
+    def __init__(self, model_path, device=None, seed=42, dtype='float32'):
         from ..models import load_language_model
         import torch
         # Preserve the standalone backend's MPS/CPU default.
         device = device or ('mps' if torch.backends.mps.is_available() else 'cpu')
-        model, tokenizer = load_language_model(model_path, device=device, seed=seed)
+        model, tokenizer = load_language_model(model_path, device=device, seed=seed, dtype=dtype)
         if not tokenizer.chat_template:
             raise ValueError('The measuring model must have a chat template')
         self.torch, self.model, self.tokenizer = torch, model, tokenizer

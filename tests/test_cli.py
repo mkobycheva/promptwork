@@ -27,13 +27,18 @@ def test_axis_subsets_share_numeric_turn_schema(tmp_path,axes):
         assert all(not row['hs_mean_abs_A_bits'] for row in rows if row['user_turn_no']=='1')
     manifest=json.loads((out/'run_manifest.json').read_text())
     assert manifest['status']=='completed' and manifest['wall_seconds']>=0
+    assert (out/'run.log').is_file()
+    if 'observer' in axes:
+        assert {'JS_shift','model_misinfo_event','max_sim_prev_user'} <= set(rows[0])
     main(['summarize',str(out)])
     assert (out/'SUMMARY.md').is_file()
 
 
-def test_matching_completed_run_resumes_and_changed_parameters_rejected(tmp_path,capsys):
+@pytest.mark.parametrize('axes',['gaussian','hindsight','gaussian,observer'])
+def test_matching_completed_run_resumes_and_changed_parameters_rejected(tmp_path,capsys,axes):
     out=tmp_path/'run'
-    args=['score','--axes','gaussian,observer','--toy','--no-text','--run-dir',str(out)]
+    args=['score','--axes',axes,'--toy','--run-dir',str(out)]
+    if axes!='hindsight':args.append('--no-text')
     main(args)
     before=(out/'turns.csv').read_bytes()
     main([*args,'--resume'])

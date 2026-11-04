@@ -14,7 +14,7 @@ import pytest
 
 
 from promptwork.loaders import wildchat as prepare
-from promptwork import gaussian_run as runner
+from promptwork import pipeline as runner
 
 
 def make_rows(n=12):
@@ -110,13 +110,13 @@ def test_selection(tmp_path):
     a, b = tmp_path / 'a.jsonl', tmp_path / 'b.jsonl'
     a.write_text(''.join(json.dumps(row) + '\n' for row in rows))
     b.write_text(''.join(json.dumps(row) + '\n' for row in reversed(rows)))
-    selected, used = runner.select_dialogues(a, 'all', 5, 2, 42, 4, 5)
+    selected, used = runner.select_gaussian_dialogues(a, 'all', 5, 2, 42, 4, 5)
     assert used == ['English', 'Chinese']  # Tie-breaking is alphabetic.
     assert len(selected) == 10 and all(4 <= len(row['turns']) <= 5 for row in selected)
-    assert (selected, used) == runner.select_dialogues(a, 'all', 5, 2, 42, 4, 5)
-    assert (selected, used) == runner.select_dialogues(b, 'all', 5, 2, 42, 4, 5)
-    assert selected != runner.select_dialogues(a, 'all', 5, 2, 99, 4, 5)[0]
-    explicit, languages = runner.select_dialogues(a, 'UKRAINIAN,english', 1000, 2, 42, 4, 5)
+    assert (selected, used) == runner.select_gaussian_dialogues(a, 'all', 5, 2, 42, 4, 5)
+    assert (selected, used) == runner.select_gaussian_dialogues(b, 'all', 5, 2, 42, 4, 5)
+    assert selected != runner.select_gaussian_dialogues(a, 'all', 5, 2, 99, 4, 5)[0]
+    explicit, languages = runner.select_gaussian_dialogues(a, 'UKRAINIAN,english', 1000, 2, 42, 4, 5)
     assert languages == ['English', 'Ukrainian']
     assert len(explicit) == sum(row['language'] in languages and 4 <= len(row['turns']) <= 5 for row in rows)
 
@@ -175,7 +175,7 @@ def test_run_artifacts_and_language_grouping(monkeypatch, tmp_path, capsys):
         def __init__(self, path):
             super().__init__(16)
             self.model = types.SimpleNamespace()
-    monkeypatch.setattr(runner, 'SentenceTransformerEmbedder', OfflineEmbedder)
+    monkeypatch.setattr(runner, 'load_embedder', lambda path, **kw: OfflineEmbedder(path))
     run_dir = tmp_path / 'run'
     monkeypatch.setattr(sys, 'argv', ['run', '--input', str(source), '--run-dir', str(run_dir),
                                     '--model', str(model_path), '--n-per-language', '2', '--no-text'])

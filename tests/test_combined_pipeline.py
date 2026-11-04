@@ -66,9 +66,7 @@ def test_normalization_and_pinned_local_lookup(monkeypatch):
 
 def test_prepare_models_uses_exact_revisions(monkeypatch):
     import huggingface_hub
-    spec = importlib.util.spec_from_file_location('prepare_combined_models', ROOT / 'examples/prepare_combined_models.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from promptwork import models as module
     calls = []
     monkeypatch.setattr(huggingface_hub, 'snapshot_download', lambda **kw: calls.append(kw) or '/tmp/snapshot')
     config = json.loads((ROOT / 'configs/combined_pilot.json').read_text())

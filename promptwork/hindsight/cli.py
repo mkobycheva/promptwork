@@ -59,7 +59,8 @@ def main(argv=None):
     parser.add_argument('--n-per-language', type=int, default=25)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--model', help='Existing local snapshot path only')
-    parser.add_argument('--device', choices=('mps', 'cpu'), default=None)
+    parser.add_argument('--device', choices=('cuda', 'mps', 'cpu'), default=None)
+    parser.add_argument('--dtype',choices=('float32','float16','bfloat16'),default='float32')
     parser.add_argument('--run-dir', required=True)
     parser.add_argument('--k-messages', type=int, default=5)
     parser.add_argument('--tau', type=float, default=.1, help='Absolute token advantage threshold in nats')
@@ -71,6 +72,7 @@ def main(argv=None):
     parser.add_argument('--dump-advantages', action='store_true')
     parser.add_argument('--preflight', action='store_true')
     parser.add_argument('--force', action='store_true')
+    parser.add_argument('--resume',action='store_true')
     args = parser.parse_args(argv)
     if not args.toy and (not args.input or not args.model):
         parser.error('--input and --model are required unless --toy')
@@ -78,6 +80,12 @@ def main(argv=None):
            args.max_response_tokens, args.batch_size) < 1 or args.tau < 0 or not math.isfinite(args.tau):
         parser.error('Counts/limits must be positive; tau must be finite and nonnegative')
     out = Path(args.run_dir)
+    if args.force and args.resume:
+        parser.error('--force and --resume are mutually exclusive')
+    if args.resume:
+        from ..reporting import resume_completed
+        if resume_completed(out,args,args.input):
+            return 0
     if out.exists() and not args.force:
         raise FileExistsError('Run directory already exists; use --force to replace owned outputs')
     out.mkdir(parents=True, exist_ok=True)
@@ -96,12 +104,12 @@ def main(argv=None):
             cwd=Path(__file__).resolve().parents[2], stderr=subprocess.DEVNULL, text=True, timeout=10).strip()
     except (OSError, subprocess.SubprocessError):
         git_commit = None
-    manifest = {'status': 'running', 'utc_timestamp': datetime.now(timezone.utc).isoformat(),
+    manifest = {'parameters':vars(args),'axes':['hindsight'],'status': 'running', 'utc_timestamp': datetime.now(timezone.utc).isoformat(),
                 'input_path': str(Path(args.input).resolve()) if args.input else None, 'input_sha256': None,
                 'model_path': str(model), 'model_snapshot': model.name if re.fullmatch('[0-9a-f]{40}', model.name) else None,
                 'hindsight_template': HINDSIGHT_TEMPLATE, 'k_messages': args.k_messages, 'tau': args.tau,
                 'max_prompt_tokens': args.max_prompt_tokens, 'max_response_tokens': args.max_response_tokens,
-                'batch_size': args.batch_size, 'append_eos': args.append_eos, 'seed': args.seed,
+                'batch_size': args.batch_size, 'dtype':args.dtype, 'append_eos': args.append_eos, 'seed': args.seed,
                 'csv_schema': {'version': 2, 'columns': FIELDS + (NULL_FIELDS if args.null_control else []),
                     'null_definitions': {'mean_A_null': 'mean(null_logp - base_logp), nats',
                         'mean_abs_A_null': 'mean(abs(null_logp - base_logp)), nats',
@@ -133,9 +141,9 @@ def main(argv=None):
         interactions = extract_interactions(conversations, args.k_messages)
         manifest['n_interactions'] = len(interactions)
         if interactions or args.preflight:
-            backend = FakeBackend() if args.toy else HFBackend(model_path=str(model), device=args.device, seed=args.seed)
+            backend = FakeBackend() if args.toy else HFBackend(model_path=str(model), device=args.device, seed=args.seed, dtype=args.dtype)
             manifest['device'] = getattr(backend, 'device', 'fake')
-            manifest['model_dtype'] = getattr(backend, 'model_dtype', 'float32' if hasattr(backend, 'model') else 'fake')
+            manifest['model_dtype'] = str(next(backend.model.parameters()).dtype) if hasattr(backend,'model') else 'fake'
             manifest['tokenizer_chat_template_sha256'] = hashlib.sha256(
                 (getattr(backend.tokenizer, 'chat_template', '') or '').encode()).hexdigest()
             manifest['preflight'] = preflight(backend, args.batch_size) if args.preflight else None

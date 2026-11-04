@@ -56,7 +56,38 @@ def load_embedder(path, *, device=None, batch_size=32, max_seq_length=512):
     """Prepare the existing L2-normalized adapter; embedding weights stay float32."""
     import torch
     from .embedders import SentenceTransformerEmbedder
+    if device == 'auto':
+        device = device_name(device)
     embedder = SentenceTransformerEmbedder(path, device=device, batch_size=batch_size)
     embedder.model.to(dtype=torch.float32)
     embedder.model.max_seq_length = max_seq_length
     return embedder
+
+import json
+
+def prepare_models(config, check_only=False):
+    from huggingface_hub import snapshot_download
+    paths = {}
+    for role in ('embed', 'observer'):
+        repo, revision = config[f'{role}_model'], config[f'{role}_revision']
+        if not re.fullmatch(r'[0-9a-f]{40}', revision):
+            raise ValueError(f'{role}_revision must be a full commit SHA')
+        paths[role] = snapshot_download(repo_id=repo, revision=revision,
+            local_files_only=check_only,
+            allow_patterns=MODEL_FILES)
+        print(f'{role}: {repo}@{revision}\n  {paths[role]}')
+    return paths
+
+
+
+def prepare_main(argv=None):
+    """Check pinned caches; only --download explicitly enables online preparation."""
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config',required=True)
+    parser.add_argument('--download',action='store_true')
+    parser.add_argument('--check-only',action='store_true')
+    args = parser.parse_args(argv)
+    if args.download and args.check_only:
+        parser.error('--download and --check-only are mutually exclusive')
+    prepare_models(json.loads(Path(args.config).read_text()),check_only=not args.download)

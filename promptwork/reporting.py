@@ -400,3 +400,112 @@ def main(argv=None):
     parser.add_argument('run_dir')
     args = parser.parse_args(argv)
     summarize(args.run_dir)
+
+def read_rows(directory):
+    path = Path(directory) / 'combined_turns.csv'
+    rows = {}
+    with path.open(newline='', encoding='utf-8') as source:
+        reader = csv.DictReader(source)
+        required = {'conversation', 'turn', 'sem_bits', 'UIG_bits', 'combined_label'}
+        if not required <= set(reader.fieldnames or []):
+            raise ValueError(f'{path}: missing required columns')
+        for number, row in enumerate(reader, 2):
+            try:
+                key = (row['conversation'], int(row['turn']))
+                values = (float(row['sem_bits']), float(row['UIG_bits']), row['combined_label'])
+            except (ValueError, TypeError, KeyError) as exc:
+                raise ValueError(f'{path}:{number}: invalid key or numeric value') from exc
+            if not key[0] or key in rows:
+                raise ValueError(f'{path}:{number}: empty or duplicate key')
+            if not all(math.isfinite(value) for value in values[:2]):
+                raise ValueError(f'{path}:{number}: non-finite score')
+            rows[key] = values
+    return rows
+
+
+def compare(old, new, tolerance=1e-4):
+    """Return aggregate differences only; never include row text or IDs."""
+    common = old.keys() & new.keys()
+    result = {'old_rows': len(old), 'new_rows': len(new),
+              'missing_keys': len(old.keys() - new.keys()),
+              'extra_keys': len(new.keys() - old.keys()), 'label_mismatches': 0,
+              'sem_bits_mismatches': 0, 'UIG_bits_mismatches': 0,
+              'max_abs_sem_bits': 0., 'max_abs_UIG_bits': 0.}
+    for key in common:
+        a, b = old[key], new[key]
+        result['label_mismatches'] += a[2] != b[2]
+        for index, column in enumerate(('sem_bits', 'UIG_bits')):
+            error = abs(a[index] - b[index])
+            result['max_abs_' + column] = max(result['max_abs_' + column], error)
+            result[column + '_mismatches'] += error > tolerance
+    return result
+
+
+def compare_main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('old_run')
+    parser.add_argument('new_run')
+    parser.add_argument('--tolerance', type=float, default=1e-4)
+    args = parser.parse_args(argv)
+    if not math.isfinite(args.tolerance) or args.tolerance < 0:
+        parser.error('tolerance must be finite and nonnegative')
+    try:
+        result = compare(read_rows(args.old_run), read_rows(args.new_run), args.tolerance)
+    except (OSError, ValueError) as exc:
+        print(f'FAILED: {exc}')
+        return 2
+    for name, value in result.items():
+        print(f'{name}: {value}')
+    equal = not any(result[key] for key in ('missing_keys', 'extra_keys', 'label_mismatches',
+                                           'sem_bits_mismatches', 'UIG_bits_mismatches'))
+    print('MATCH' if equal else 'DIFFERENT')
+    return 0 if equal else 1
+
+
+
+def resume_completed(directory,args,input_path=None):
+    """Skip a completed matching run; never overwrite an incomplete run."""
+    directory = Path(directory)
+    if not directory.exists():
+        return False
+    manifest = json.loads((directory/'run_manifest.json').read_text())
+    current = {k:v for k,v in vars(args).items() if k not in ('resume','run_dir','force')}
+    recorded = {k:v for k,v in manifest.get('parameters',{}).items() if k not in ('resume','run_dir','force')}
+    if manifest.get('status') != 'completed' or current != recorded or not (directory/'turns.csv').is_file():
+        raise ValueError('Run is incomplete or parameters differ; use a new directory')
+    if input_path and sha256_file(input_path) != manifest.get('input_sha256',manifest.get('input',{}).get('sha256')):
+        raise ValueError('Input changed since completed run')
+    print('Completed matching run skipped.')
+    return True
+
+
+def run_logged(function,argv):
+    """Capture single-axis CLI output and timing without modifying resumed runs."""
+    if any(flag in argv for flag in ('--help','-h')):
+        return function(argv)
+    import io
+    import time
+    from contextlib import redirect_stdout, redirect_stderr
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument('--run-dir')
+    args,_ = options.parse_known_args(argv)
+    if not args.run_dir:
+        return function(argv)
+    directory = Path(args.run_dir)
+    existed = directory.exists()
+    buffer = io.StringIO()
+    started = time.monotonic()
+    completed = False
+    try:
+        with redirect_stdout(Tee(sys.stdout,buffer)), redirect_stderr(Tee(sys.stderr,buffer)):
+            result = function(argv)
+        completed = True
+        return result
+    finally:
+        if not existed and directory.is_dir():
+            (directory/'run.log').write_text(buffer.getvalue(),encoding='utf-8')
+            path = directory/'run_manifest.json'
+            manifest = json.loads(path.read_text()) if path.exists() else {}
+            manifest.setdefault('status','completed' if completed else 'failed')
+            manifest.setdefault('wall_seconds',time.monotonic()-started)
+            write_json(path,manifest)

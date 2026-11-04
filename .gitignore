@@ -25,3 +25,7 @@ __pycache__/
 
 # Refactoring safety net: local environments and golden artifacts
 /.baseline/
+
+# Preserve local artifacts left by the retired observer demo
+/demo-andrii/results/
+/demo-andrii/results_combined/
