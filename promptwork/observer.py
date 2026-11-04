@@ -405,3 +405,56 @@ def candidates_for_messages(messages, max_chars=300):
                 last = texts.index(text)
     return [Candidate(text=text) for text in texts], last
 
+
+def reference_observer_scores(observer, messages, candidates):
+    """Short full-forward oracle for checking KV-cache scoring before a real run."""
+    torch = observer.torch
+    prompt = observer._prompt_ids(messages)
+    scores = []
+    with torch.no_grad():
+        for candidate in candidates:
+            tokens = observer.tok(candidate.text, add_special_tokens=False)['input_ids']
+            if not tokens:
+                raise ValueError('Observer candidate has no tokens')
+            ids = torch.tensor([prompt + tokens], device=observer.device)
+            logits = observer.model(input_ids=ids, use_cache=False).logits.float()
+            logp = torch.log_softmax(logits[0, len(prompt) - 1:-1], dim=-1)
+            indices = torch.tensor(tokens, device=logp.device)
+            score = logp[torch.arange(len(tokens), device=logp.device), indices].sum().item()
+            scores.append(score / len(tokens) if observer.length_norm == 'mean' else score)
+    return np.array(scores)
+
+
+def validate_observer(observer):
+    messages = [{'role': 'user', 'content': 'Choose a short answer: A or B C.'}]
+    candidates = [Candidate('A'), Candidate('B C')]
+    fast = observer.scores(messages, candidates)
+    reference = reference_observer_scores(observer, messages, candidates)
+    reversed_scores = observer.scores(messages, candidates[::-1])[::-1]
+    np.testing.assert_allclose(fast, reference, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(fast, reversed_scores, rtol=1e-4, atol=1e-4)
+    return {'passed': True, 'atol': 1e-4, 'rtol': 1e-4,
+            'max_abs_error': float(np.max(np.abs(fast - reference))),
+            'candidate_order_checked': True, 'fast': fast.tolist(), 'reference': reference.tolist()}
+
+
+class NonFiniteScores(ValueError):
+    def __init__(self, conversation_id):
+        self.conversation_id = conversation_id
+        super().__init__(f'Non-finite observer log probabilities for conversation {conversation_id}')
+
+
+def checked_analyze(messages, candidates, target, observer, conversation_id):
+    """Check each observer score vector before downstream metric calculations."""
+    original = observer.scores
+    def checked(*args, **kwargs):
+        values = original(*args, **kwargs)
+        if not np.isfinite(values).all():
+            raise NonFiniteScores(conversation_id)
+        return values
+    observer.scores = checked
+    try:
+        return analyze(messages, candidates, target, observer)
+    finally:
+        observer.scores = original
+

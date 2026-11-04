@@ -13,15 +13,8 @@ import pyarrow.parquet as pq
 import pytest
 
 
-def load_script(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / 'examples' / f'{name}.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-prepare = load_script('prepare_wildchat')
-runner = load_script('wildchat_run')
+from promptwork.loaders import wildchat as prepare
+from promptwork import gaussian_run as runner
 
 
 def make_rows(n=12):
@@ -186,7 +179,7 @@ def test_run_artifacts_and_language_grouping(monkeypatch, tmp_path, capsys):
     run_dir = tmp_path / 'run'
     monkeypatch.setattr(sys, 'argv', ['run', '--input', str(source), '--run-dir', str(run_dir),
                                     '--model', str(model_path), '--n-per-language', '2', '--no-text'])
-    runner.main()
+    runner.gaussian_main()
     import csv
     with (run_dir / 'wildchat_scores.csv').open() as f:
         scores = list(csv.DictReader(f))

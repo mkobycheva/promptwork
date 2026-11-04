@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip('pandas')
 SPEC = importlib.util.spec_from_file_location('analyze_controls',
-    Path(__file__).resolve().parents[1]/'scripts'/'analyze_controls.py')
+    Path(__file__).resolve().parents[1]/'promptwork'/'control_analysis.py')
 analysis = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(analysis)
 

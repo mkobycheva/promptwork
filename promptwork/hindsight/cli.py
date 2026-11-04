@@ -15,7 +15,7 @@ import time
 import numpy as np
 from promptwork.loaders.selection import select_dialogues
 from .interactions import extract_interactions
-from .scorer import HFBackend, HINDSIGHT_TEMPLATE, score_interactions, preflight
+from .scorer import FakeBackend, HFBackend, HINDSIGHT_TEMPLATE, score_interactions, preflight
 
 METRICS = ['n_tokens', 'log_ratio_sum', 'mean_A', 'mean_abs_A', 'sum_pos', 'sum_neg',
            'frac_abs_gt_tau', 'max_abs_A', 'base_nll_mean', 'log_ratio_sum_bits',
@@ -23,7 +23,7 @@ METRICS = ['n_tokens', 'log_ratio_sum', 'mean_A', 'mean_abs_A', 'sum_pos', 'sum_
 FIELDS = ['id', 'source', 'language', 'msg_index', 'user_turn_no', *METRICS,
           'n_truncated', 'prompt_truncated', 'response_truncated']
 NULL_FIELDS = ['mean_A_null', 'mean_abs_A_null', 'frac_abs_gt_tau_null', 'specificity']
-OWN_OUTPUTS = ['selected_hashes.txt', 'hindsight_interactions.csv', 'run_manifest.json', 'advantages.npz']
+OWN_OUTPUTS = ['selected_hashes.txt', 'hindsight_interactions.csv', 'run_manifest.json', 'advantages.npz', 'turns.csv']
 
 
 def _sha256(path):
@@ -53,11 +53,12 @@ def _versions():
 def main(argv=None):
     """Public dispatcher entry point. The HFBackend name is replaceable in tests."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--input', required=True)
+    parser.add_argument('--input')
+    parser.add_argument('--toy',action='store_true',help='Use packaged fixtures and a deterministic fake backend')
     parser.add_argument('--languages', default='all')
     parser.add_argument('--n-per-language', type=int, default=25)
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--model', required=True, help='Existing local snapshot path only')
+    parser.add_argument('--model', help='Existing local snapshot path only')
     parser.add_argument('--device', choices=('mps', 'cpu'), default=None)
     parser.add_argument('--run-dir', required=True)
     parser.add_argument('--k-messages', type=int, default=5)
@@ -71,6 +72,8 @@ def main(argv=None):
     parser.add_argument('--preflight', action='store_true')
     parser.add_argument('--force', action='store_true')
     args = parser.parse_args(argv)
+    if not args.toy and (not args.input or not args.model):
+        parser.error('--input and --model are required unless --toy')
     if min(args.n_per_language, args.k_messages, args.max_prompt_tokens,
            args.max_response_tokens, args.batch_size) < 1 or args.tau < 0 or not math.isfinite(args.tau):
         parser.error('Counts/limits must be positive; tau must be finite and nonnegative')
@@ -84,7 +87,7 @@ def main(argv=None):
             if path.exists():
                 path.unlink()
     started = time.monotonic()
-    model = Path(args.model).expanduser().resolve()
+    model = Path(args.model or '.').expanduser().resolve()
     os.environ['HF_HUB_OFFLINE'] = '1'
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
     os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')
@@ -94,7 +97,7 @@ def main(argv=None):
     except (OSError, subprocess.SubprocessError):
         git_commit = None
     manifest = {'status': 'running', 'utc_timestamp': datetime.now(timezone.utc).isoformat(),
-                'input_path': str(Path(args.input).resolve()), 'input_sha256': None,
+                'input_path': str(Path(args.input).resolve()) if args.input else None, 'input_sha256': None,
                 'model_path': str(model), 'model_snapshot': model.name if re.fullmatch('[0-9a-f]{40}', model.name) else None,
                 'hindsight_template': HINDSIGHT_TEMPLATE, 'k_messages': args.k_messages, 'tau': args.tau,
                 'max_prompt_tokens': args.max_prompt_tokens, 'max_response_tokens': args.max_response_tokens,
@@ -114,10 +117,15 @@ def main(argv=None):
     manifest_path = out / 'run_manifest.json'
     _write_manifest(manifest_path, manifest)
     try:
-        manifest['input_sha256'] = _sha256(args.input)
-        chosen, languages = select_dialogues(args.input, args.languages, args.n_per_language,
-                                              5, args.seed, 4, 20)
-        conversations = list(chosen)
+        if args.toy and not args.input:
+            from ..loaders import load_fixtures
+            conversations = [{**c,'source':'fixture'} for c in load_fixtures()]
+            languages = sorted({c['language'] for c in conversations})
+        else:
+            manifest['input_sha256'] = _sha256(args.input)
+            chosen, languages = select_dialogues(args.input, args.languages, args.n_per_language,
+                                                  5, args.seed, 4, 20)
+            conversations = list(chosen)
         manifest['languages_used'] = languages
         manifest['n_conversations'] = len(conversations)
         (out / 'selected_hashes.txt').write_text(''.join(
@@ -125,7 +133,7 @@ def main(argv=None):
         interactions = extract_interactions(conversations, args.k_messages)
         manifest['n_interactions'] = len(interactions)
         if interactions or args.preflight:
-            backend = HFBackend(model_path=str(model), device=args.device, seed=args.seed)
+            backend = FakeBackend() if args.toy else HFBackend(model_path=str(model), device=args.device, seed=args.seed)
             manifest['device'] = getattr(backend, 'device', 'fake')
             manifest['model_dtype'] = getattr(backend, 'model_dtype', 'float32' if hasattr(backend, 'model') else 'fake')
             manifest['tokenizer_chat_template_sha256'] = hashlib.sha256(
@@ -148,6 +156,13 @@ def main(argv=None):
             writer = csv.DictWriter(target, fieldnames=fields)
             writer.writeheader()
             writer.writerows(rows)
+        from ..reporting import write_turns
+        write_turns(out, [dict(conversation_id=r['id'],source=r['source'],language=r['language'],
+            msg_index=r['msg_index'],user_turn_no=r['user_turn_no'],config='default',
+            hs_mean_A_bits=r['mean_A_bits'],hs_mean_abs_A_bits=r['mean_abs_A_bits'],
+            hs_mean_abs_A_null_bits=(r['mean_abs_A_null']/np.log(2) if r.get('mean_abs_A_null') is not None else None),
+            hs_specificity_bits=(r['specificity']/np.log(2) if r.get('specificity') is not None else None),
+            hs_n_tokens=r['n_tokens'],hs_truncated=r['prompt_truncated'] or r['response_truncated']) for r in rows])
         if args.dump_advantages:
             offsets = np.cumsum([0] + [len(a) for a in arrays], dtype=np.int64)
             values = np.concatenate(arrays) if arrays else np.empty(0, dtype=np.float64)

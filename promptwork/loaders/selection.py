@@ -52,3 +52,46 @@ def select_rows(rows, languages='all', n_per_language=25, top_languages=5,
     chosen, used = select_metadata(metadata, languages, n_per_language, top_languages, seed, min_turns, max_turns)
     lookup = {r['conversation_hash']: r for r in rows}
     return [lookup[r['id']] for r in chosen], used
+
+def select_for_observer(path, language, n, seed, min_turns=4, max_turns=20, max_chars=300):
+    """Reuse the Gaussian runner's per-language sorted, seeded sample rule.
+
+    One explicitly selected language per combined run; scan all rows before
+    sampling. Candidate eligibility is applied before the shared sampler.
+    """
+    import sys
+    from collections import Counter
+    from ..observer import candidates_for_messages
+    from .reader import read_jsonl
+    if not language or language.strip().casefold() == 'all' or ',' in language:
+        raise ValueError('Combined runs require one explicit --language; run languages separately')
+    metadata, seen, counts = [], set(), Counter()
+    for row in read_jsonl(path):
+        if row['id'] in seen:
+            raise ValueError(f'Duplicate conversation_hash: {row["id"]}')
+        seen.add(row['id'])
+        counts['scanned'] += 1
+        if row['language'].casefold() != language.strip().casefold():
+            continue
+        counts['language_matched'] += 1
+        if not min_turns <= len(row['turns']) <= max_turns:
+            counts['message_filter_rejected'] += 1
+            continue
+        candidates, target = candidates_for_messages(row['turns'], max_chars)
+        if len(candidates) < 2 or not any(t['role'] == 'user' for t in row['turns']):
+            counts['candidate_filter_rejected'] += 1
+            continue
+        metadata.append({'id': row['id'], 'language': row['language'], 'n_turns': len(row['turns'])})
+    chosen, used = select_metadata(metadata, language, n, 1, seed, 0, sys.maxsize)
+    ids = {row['id'] for row in chosen}
+    found = {row['id']: row for row in read_jsonl(path) if row['id'] in ids}
+    counts['eligible'] = len(metadata)
+    counts['selected'] = len(chosen)
+    result = []
+    for item in chosen:
+        row = found[item['id']]
+        candidates, target = candidates_for_messages(row['turns'], max_chars)
+        result.append({'id': row['id'], 'language': row['language'], 'source': row['source'], 'messages': row['turns'],
+                       'candidates': candidates, 'z': target, 'target_source': 'final_assistant_proxy'})
+    return result, dict(counts), used
+

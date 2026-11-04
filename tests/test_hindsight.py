@@ -13,7 +13,7 @@ import pytest
 from promptwork.hindsight import extract_interactions, null_partners, summarize_advantages
 from promptwork.hindsight.scorer import (FakeBackend, FakeTokenizer, HINDSIGHT_TEMPLATE,
     prepare, prompt_ids, response_ids, batched_logprobs, preflight, score_interactions)
-from promptwork.hindsight import __main__ as cli
+from promptwork.hindsight import cli
 from promptwork.loaders.selection import select_dialogues
 
 
@@ -243,7 +243,7 @@ def test_cached_tokenizer_response_alignment():
 
 
 def load_summarizer():
-    path = Path(__file__).resolve().parents[1] / 'scripts/summarize_sdpo.py'
+    path = Path(__file__).resolve().parents[1] / 'promptwork/reporting.py'
     spec = importlib.util.spec_from_file_location('summarize_sdpo_test', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -13,9 +13,8 @@ pytest.importorskip('scipy')
 pytest.importorskip('matplotlib')
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'demo-andrii'))
-import combined
-import combined_support as support
+from promptwork import pipeline as combined
+from promptwork import pipeline as support
 from promptwork import IGConfig
 
 
@@ -46,7 +45,7 @@ def test_combined_selection_shared_sampler_and_order(tmp_path):
     assert selected != support.select_jsonl(a, 'English', 5, 1)[0]
     assert counts == {'scanned': 30, 'language_matched': 15, 'eligible': 15, 'selected': 5}
     assert languages == ['English']
-    from examples.wildchat_run import select_rows
+    from promptwork.loaders.selection import select_rows
     expected, _ = select_rows(rows, 'English', 5, 1, 42, 4, 20)
     assert [c['id'] for c in selected] == [r['conversation_hash'] for r in expected]
     assert all(c['id'].startswith('full-hash-') for c in selected)
@@ -353,6 +352,6 @@ def test_colab_cells_are_plain_and_output_free():
     assert values=={'LIMIT':200,'SELECT':'top','TOP':20,'SEED':42}
     run=''.join(notebook['cells'][4]['source'])
     assert 'islice(src, 200)' in run
-    assert all(flag in run for flag in ['--hindsight','--no-text','--select','--screen-top','--seed'])
+    assert all(flag in run for flag in ['--axes','gaussian,observer,hindsight','--no-text','--select','--screen-top','--seed'])
     view=''.join(notebook['cells'][5]['source'])
     assert 'read_csv' not in view and 'review.jsonl' not in view and 'selected_dialogues' not in view
