@@ -195,17 +195,23 @@ def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
         def __init__(self,path,device,batch_size):
             self.model=Model(device);calls['embed']=path;calls['embed_batch_size']=batch_size
     class Observer:
-        def __init__(self,path,**kwargs):
-            calls['observer']=(path,kwargs)
-            self.model=Model(kwargs['device'],kwargs.get('dtype','fp32'))
-            self.tok=types.SimpleNamespace(chat_template='')
-            self.probe='synthetic'
+        @classmethod
+        def from_loaded_model(cls,model,tokenizer,**kwargs):
+            calls['observer']=(model,kwargs)
+            result=cls();result.model=model;result.tok=tokenizer
+            result.probe='synthetic';result.device=model.device
+            result.length_norm=kwargs['length_norm'];result.max_context_tokens=kwargs['max_context_tokens']
+            return result
     torch=types.SimpleNamespace(float32='fp32',float16='fp16',bfloat16='bf16',
         manual_seed=lambda x:calls.update(seed=x),cuda=types.SimpleNamespace(is_available=lambda:True,get_device_name=lambda:'synthetic GPU'),
         backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda:False)))
     monkeypatch.setitem(sys.modules,'torch',torch)
-    import promptwork
-    monkeypatch.setattr(promptwork,'SentenceTransformerEmbedder',Embedding)
+    import promptwork.embedders as embedders
+    monkeypatch.setattr(embedders,'SentenceTransformerEmbedder',Embedding)
+    def loaded(path,**kwargs):
+        calls['loaded']=(path,kwargs);torch.manual_seed(kwargs['seed'])
+        return Model(kwargs['device'],getattr(torch,kwargs['dtype'])),types.SimpleNamespace(chat_template='')
+    monkeypatch.setattr(support,'load_language_model',loaded)
     monkeypatch.setattr(support,'HFObserver',Observer)
     monkeypatch.setattr(support,'cached_snapshot',lambda repo,rev:'/cache/'+repo)
     monkeypatch.setattr(support,'validate_observer',lambda o:calls.update(preflight=True) or {'passed':True})
@@ -214,11 +220,12 @@ def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
         length_norm='mean',max_context_tokens=3000,temperature=1)
     embed,observer,info=support.real_models(args)
     assert embed.model.dtype=='fp32' and observer.model.dtype==getattr(torch,dtype)
-    assert calls['observer'][1]['device']=='cuda' and calls['seed']==42
+    assert calls['loaded'][1]['device']=='cuda' and calls['seed']==42
+    assert calls['observer'][0] is observer.model
     assert ('preflight' in calls)==(dtype=='float32')
     assert info['cuda_device']=='synthetic GPU'
     assert calls['embed_batch_size']==7 and info['embedder']['batch_size']==7
-    if dtype!='float32':assert calls['observer'][1]['dtype']==getattr(torch,dtype)
+    assert calls['loaded'][1]['dtype']==dtype
 
 
 @pytest.mark.parametrize('value',[float('nan'),float('inf')])

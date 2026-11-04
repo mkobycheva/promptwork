@@ -105,16 +105,7 @@ def versions():
     return result
 
 
-def cached_snapshot(repo, revision):
-    if not re.fullmatch(r'[0-9a-f]{40}', revision or ''):
-        raise ValueError(f'{repo}: a full pinned model commit SHA is required')
-    from huggingface_hub import snapshot_download
-    # Match prepare_combined_models.py: documentation is intentionally omitted.
-    # New Hub versions check cache completeness against the requested patterns.
-    return snapshot_download(
-        repo_id=repo, revision=revision, local_files_only=True,
-        allow_patterns=['*.json', '*.safetensors', '*.txt', '*.model', '*.tiktoken'],
-    )
+from promptwork.models import cached_snapshot, load_language_model, load_embedder, device_name
 
 
 class AuditedEmbedder:
@@ -179,24 +170,14 @@ def real_models(args):
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     import torch
-    from promptwork import SentenceTransformerEmbedder
-    device = args.device
-    if device == 'auto':
-        device = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
-    if device == 'cuda' and not torch.cuda.is_available():
-        raise ValueError('CUDA requested but no GPU is available; select a Colab GPU runtime')
-    torch.manual_seed(args.seed)
+    device = device_name(args.device)
     embed_path = cached_snapshot(args.embed_model, args.embed_revision)
     observer_path = cached_snapshot(args.observer_model, args.observer_revision)
-    dtype = getattr(torch, args.dtype)
-    embedder = SentenceTransformerEmbedder(embed_path, device=device,
-        batch_size=getattr(args, "embed_batch_size", 32))
-    embedder.model.to(dtype=torch.float32)
-    embedder.model.max_seq_length = args.max_seq_length
-    observer = HFObserver(observer_path, device=device, length_norm=args.length_norm,
-                               max_context_tokens=args.max_context_tokens,
-                               **({'dtype': dtype} if args.dtype != 'float32' else {}))
-    observer.model.to(dtype=dtype)
+    embedder = load_embedder(embed_path, device=device,
+        batch_size=getattr(args, 'embed_batch_size', 32), max_seq_length=args.max_seq_length)
+    model, tokenizer = load_language_model(observer_path, device=device, dtype=args.dtype, seed=args.seed)
+    observer = HFObserver.from_loaded_model(model, tokenizer, length_norm=args.length_norm,
+                                            max_context_tokens=args.max_context_tokens)
     observer.temperature = args.temperature
     if args.dtype == 'float32':
         preflight = validate_observer(observer)

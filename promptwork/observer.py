@@ -220,24 +220,25 @@ class HFObserver(Observer):
         max_context_tokens: int = 3000,
         dtype=None,
     ):
-        import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from .models import load_language_model
+        dtype_name = str(dtype).removeprefix('torch.') if dtype is not None else 'float32'
+        model, tokenizer = load_language_model(model_name, device=device, dtype=dtype_name)
+        self._set_loaded(model, tokenizer, probe, length_norm, max_context_tokens)
 
-        self.torch = torch
-        if device is None:
-            if torch.cuda.is_available():
-                device = "cuda"
-            elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-                device = "mps"
-            else:
-                device = "cpu"
-        self.device = device
-        self.tok = AutoTokenizer.from_pretrained(model_name)
-        kwargs = {'torch_dtype': dtype} if dtype is not None else {}
-        self.model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs).to(device).eval()
-        self.probe = probe
-        self.length_norm = length_norm
+    def _set_loaded(self, model, tokenizer, probe, length_norm, max_context_tokens):
+        import torch
+        self.torch, self.model, self.tok = torch, model, tokenizer
+        self.device = str(next(model.parameters()).device)
+        self.probe, self.length_norm = probe, length_norm
         self.max_context_tokens = max_context_tokens
+
+    @classmethod
+    def from_loaded_model(cls, model, tokenizer, *, probe=PROBE_EN, length_norm='sum',
+                          max_context_tokens=3000):
+        """Share an already prepared model/tokenizer without another load or cast."""
+        observer = cls.__new__(cls)
+        observer._set_loaded(model, tokenizer, probe, length_norm, max_context_tokens)
+        return observer
 
     def _prompt_ids(self, messages: list[Message]) -> list[int]:
         msgs = [{"role": m["role"], "content": m["content"]} for m in messages]

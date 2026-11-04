@@ -76,24 +76,16 @@ class HFBackend:
     Consolidating loaders is a follow-up; this package does not import observers.
     """
     def __init__(self, model_path, device=None, seed=42):
-        path = Path(model_path).expanduser().resolve()
-        if not path.is_dir():
-            raise ValueError('model must be an existing local snapshot directory')
+        from ..models import load_language_model
         import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-        self.torch = torch
-        torch.manual_seed(seed)
-        self.device = device or ('mps' if torch.backends.mps.is_available() else 'cpu')
-        if self.device not in ('mps', 'cpu'):
-            raise ValueError('Only mps and cpu are supported')
-        if self.device == 'mps' and not torch.backends.mps.is_available():
-            raise ValueError('MPS unavailable; select cpu')
-        self.tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True)
-        if not self.tokenizer.chat_template:
+        # Preserve the standalone backend's MPS/CPU default.
+        device = device or ('mps' if torch.backends.mps.is_available() else 'cpu')
+        model, tokenizer = load_language_model(model_path, device=device, seed=seed)
+        if not tokenizer.chat_template:
             raise ValueError('The measuring model must have a chat template')
-        self.model = AutoModelForCausalLM.from_pretrained(str(path), local_files_only=True)
-        self.model.to(device=self.device, dtype=torch.float32).eval()
-        self.path = str(path)
+        self.torch, self.model, self.tokenizer = torch, model, tokenizer
+        self.device = str(next(model.parameters()).device)
+        self.path = str(Path(model_path).expanduser().resolve())
 
     @classmethod
     def from_loaded_model(cls, model, tokenizer):

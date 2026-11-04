@@ -188,14 +188,10 @@ def main(argv=None):
     if not path.is_dir():
         parser.error('--model must be a local snapshot directory')
     import torch
-    from transformers import AutoTokenizer, AutoModelForCausalLM
-    torch.manual_seed(42)
-    tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True, use_fast=True)
+    from ..models import load_language_model
+    model, tokenizer = load_language_model(path, device=args.device, dtype=args.dtype)
     if not tokenizer.is_fast:
         parser.error('A fast tokenizer with character offsets is required')
-    model = AutoModelForCausalLM.from_pretrained(str(path), local_files_only=True,
-                                               dtype=getattr(torch, args.dtype))
-    model.to(device=args.device, dtype=getattr(torch, args.dtype)).eval()
     backend = HFBackend.from_loaded_model(model, tokenizer)
     versions = {'python':platform.python_version()}
     for package in ('numpy','torch','transformers','tokenizers'):
