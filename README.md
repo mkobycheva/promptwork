@@ -105,9 +105,25 @@ Specificity near zero or negative is possible and is reported as observed.
 - `promptwork/pipeline.py`: selection, axis orchestration and run management.
 - `promptwork/reporting.py`, `plotting.py`, `control_analysis.py`: outputs and analysis.
 - `colab/combined.ipynb`: manual GPU run using the same CLI.
-- `tests/`: one offline test suite; `examples/`: two small API demonstrations.
+- `tests/`: one offline test suite; `examples/`: API demonstrations and an offline dialogue viewer.
 
 Next: build a labelled development/test dataset, finish numerical comparison with
 the authors' scorer, investigate the positive control, and validate each axis
 against pre-specified expectations. Do not infer validity from agreement between
 axes alone. No evaluation model or dataset download is run by the tests.
+
+## Read and select dialogues locally
+
+Open [examples/review_dialogues.html](examples/review_dialogues.html) directly in
+a browser (double-click; no server, install, Docker or model). Choose the prepared
+curated JSONL, read full conversations, and mark Include / Exclude / Later with
+optional notes. The default seeded shuffle is repeatable but is not the Python
+pipeline sampler; message/user-turn indices and candidate eligibility are shown.
+The file is indexed in 1 MiB chunks; only the current dialogue is decoded.
+
+Decisions autosave when the browser permits file-page storage; export the JSON at
+the end of each session. To resume, open the same JSONL and import that JSON; newer
+local decisions are retained. Source size/CRC32 detects accidental file changes
+(it is not a cryptographic manifest). Exported `selected_hashes.txt` contains only
+included hashes and languages; decision JSON includes notes but no dialogue texts.
+Source data stays unchanged, and the page makes no network requests.
