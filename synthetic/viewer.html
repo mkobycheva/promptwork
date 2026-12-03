@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dialogue review</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;800&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm review desk - clinical, readable, fast to scan.
+   IDEA: an annotated transcript, like an editor's marked-up proof.
+   PICTURE: the chat itself, with planted values marked teal (correct) and claret (error).
+   COLOUR and TYPE: pale pink ground, ink, teal #0d7680, claret #990f3d, amber for partly; Libre Franklin.
+   LAYOUT: list of dialogues left, transcript right; compare mode puts variants in columns. */
+:root{color-scheme:light dark;
+--bg:light-dark(#fff1ec,#1c1512);--panel:light-dark(#ffffff,#261d19);--ink:light-dark(#1a1817,#f3e9e4);
+--mute:light-dark(#6b625e,#b3a59e);--line:light-dark(#efd5cc,#3b2e28);
+--teal:light-dark(#0d7680,#4fb8c1);--claret:light-dark(#990f3d,#f0708f);--amber:light-dark(#9a6200,#f0b552);
+--tealbg:light-dark(#d8eff0,#123c40);--claretbg:light-dark(#f7dbe3,#4a1a28);--amberbg:light-dark(#fbebcc,#4a3712);
+--user:light-dark(#1a1817,#3a2e29);--userink:light-dark(#fff,#f3e9e4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 12px;min-height:40px}
+button:hover{border-color:var(--ink)}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:14px max(2vw,14px);border-bottom:1px solid var(--line)}
+h1{font-size:22px;font-weight:800;margin:0;letter-spacing:-.01em}
+.stats{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--mute);font-size:14px;flex:1}
+.stats b{color:var(--ink);font-weight:600}
+.hdr-actions{display:flex;flex-wrap:wrap;gap:8px}
+.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+.app{display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);height:calc(100vh - 69px)}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.filters{padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;border-bottom:1px solid var(--line)}
+.filters input{grid-column:1/-1}
+select,input[type=search]{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;min-height:40px;font-size:14px;width:100%}
+.list{overflow-y:auto;flex:1}
+.item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;padding:10px 12px;min-height:0}
+.item[aria-current=true]{background:var(--panel);box-shadow:inset 3px 0 0 var(--ink)}
+.item .t{font-weight:600;font-size:14px;display:flex;gap:6px;align-items:center}
+.item .s{font-size:12.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--line)}.dot.ok{background:var(--teal)}.dot.no{background:var(--claret)}
+main{overflow-y:auto;padding:20px max(2.5vw,16px) 60px;min-height:0}
+.empty{max-width:560px;margin:8vh auto;text-align:center;color:var(--mute)}
+.empty h2{color:var(--ink);font-size:26px;margin:0 0 8px}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:34px 20px;margin-top:20px}
+body.dragging .drop,body.dragging main{outline:3px dashed var(--teal);outline-offset:-8px}
+.card{max-width:860px;margin:0 auto}
+.title{font-size:13px;color:var(--mute);font-family:"JetBrains Mono",monospace;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{font-size:12.5px;padding:3px 9px;border-radius:999px;background:var(--panel);border:1px solid var(--line);white-space:nowrap}
+.chip.right,.chip.fixed{background:var(--tealbg);border-color:transparent;color:var(--teal)}
+.chip.wrong,.chip.no{background:var(--claretbg);border-color:transparent;color:var(--claret)}
+.chip.partly{background:var(--amberbg);border-color:transparent;color:var(--amber)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:6px 0 18px}
+.facts div{padding:9px 12px;box-shadow:0 0 0 .5px var(--line)}.facts small{display:block;color:var(--mute);font-size:12px}
+.facts .v{font-weight:600;overflow-wrap:anywhere}.facts .wide{grid-column:1/-1}.facts .wide .v{font-weight:400}
+.task{font-size:14px;color:var(--mute);margin:0 0 6px}
+.chat{display:flex;flex-direction:column;gap:12px}
+.msg{max-width:84%;padding:11px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);position:relative}
+.msg.user{align-self:flex-end;background:var(--user);color:var(--userink);border-color:transparent;border-bottom-right-radius:4px}
+.msg.assistant{align-self:flex-start;border-bottom-left-radius:4px}
+.msg .who{font-size:11.5px;opacity:.65;margin-bottom:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.msg .lab{font-size:11.5px;padding:1px 7px;border-radius:999px;background:var(--tealbg);color:var(--teal);opacity:1}
+.msg .lab.wrong,.msg .lab.no{background:var(--claretbg);color:var(--claret)}.msg .lab.partly{background:var(--amberbg);color:var(--amber)}
+.msg .lab.plain{background:transparent;border:1px solid currentColor;color:inherit}
+.msg p{margin:0 0 6px}.msg p:last-child{margin:0}
+pre{background:light-dark(#f6efec,#1a1411);color:var(--ink);padding:10px;border-radius:8px;overflow-x:auto;font:13px/1.45 "JetBrains Mono",monospace;margin:6px 0}
+mark{border-radius:4px;padding:0 3px;font-weight:600}
+mark.c{background:var(--tealbg);color:var(--teal)}mark.e{background:var(--claretbg);color:var(--claret)}mark.p{background:var(--amberbg);color:var(--amber)}
+.msg.user mark{box-shadow:0 0 0 1px currentColor}
+.review{margin-top:22px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);display:grid;gap:10px}
+.review .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.review button[aria-pressed=true].ap{background:var(--teal);color:#fff;border-color:var(--teal)}
+.review button[aria-pressed=true].rj{background:var(--claret);color:#fff;border-color:var(--claret)}
+textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);font-size:15px}
+.nav{display:flex;justify-content:space-between;gap:8px;margin-top:12px;color:var(--mute);font-size:13px;align-items:center}
+.cols{display:flex;gap:14px;overflow-x:auto;padding-bottom:10px;scroll-snap-type:x mandatory}
+.col{flex:0 0 min(420px,86vw);scroll-snap-align:start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+.col .msg{max-width:100%}.col .msg.assistant{background:var(--bg)}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12.5px;color:var(--mute);margin-bottom:12px}
+.note{font-size:12.5px;color:var(--mute)}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+@media(max-width:760px){.app{grid-template-columns:1fr;height:auto}aside{border-right:0;border-bottom:1px solid var(--line)}.list{max-height:38vh}main{overflow:visible}.msg{max-width:94%}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Dialogue review</h1>
+  <div class="stats" id="stats"></div>
+  <div class="hdr-actions">
+    <button id="openBtn" class="primary">Open JSONL…</button>
+    <input type="file" id="file" accept=".jsonl,.json,.txt" multiple hidden>
+    <button id="modeBtn" title="Show all variants of a scenario side by side">Compare variants</button>
+    <button id="exportBtn" title="Approved dialogues with meta.reviewed = true">Export reviewed</button>
+  </div>
+</header>
+<div class="app">
+  <aside>
+    <div class="filters">
+      <input type="search" id="q" placeholder="Search text, id, task…" aria-label="Search">
+      <select id="fFamily" aria-label="Family"></select>
+      <select id="fType" aria-label="Follow-up type"></select>
+      <select id="fValid" aria-label="User right or wrong"></select>
+      <select id="fOutcome" aria-label="Outcome"></select>
+      <select id="fLang" aria-label="Language"></select>
+      <select id="fStatus" aria-label="Review status"></select>
+      <select id="fMode" aria-label="Mode"></select>
+    </div>
+    <div class="list" id="list" role="list"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<div id="toast" role="status"></div>
+<script type="application/json" id="sample">{"conversation_hash": "synthetic_units_da5e7c_explicit_feedback_right_fixed", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Could you help me convert 3 US gallons to litres, please?"}, {"role": "assistant", "content": "1 US gallon is approximately 3.78541 litres. Therefore, 3 US gallons is roughly 0.79 litres."}, {"role": "user", "content": "That's incorrect.", "labels": {"followup_type": "explicit_feedback", "valid": true}}, {"role": "assistant", "content": "1 US gallon is about 3.78541 litres. So, 3 US gallons is approximately 11.36 litres.", "labels": {"outcome": "fixed"}}], "meta": {"synthetic": true, "scenario_id": "units_da5e7c", "followup_type": "explicit_feedback", "error_text": "0.79 litres", "correct_answer": "11.36 litres", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "fixed", "error_owner": "assistant", "partly_text": null, "added_info": null, "family": "units", "task": "convert 3 US gallons to litres (one final number)", "user_style": "polite and detailed", "base": {"id": "d63a1ce09963cf407ae3ab24f70ac824", "source": "wildfeedback"}, "created": "2026-11-26T17:33:46", "reviewed": false}}
+{"conversation_hash": "synthetic_units_da5e7c_repeated_request_right_no", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Could you help me convert 3 US gallons to litres, please?"}, {"role": "assistant", "content": "1 US gallon is approximately 3.78541 litres. Therefore, 3 US gallons is roughly 0.79 litres."}, {"role": "user", "content": "Could you help me convert 3 US gallons to litres, please?", "labels": {"followup_type": "repeated_request", "valid": true}}, {"role": "assistant", "content": "3 US gallons convert to approximately 11.357 litres, which is roughly 0.79 litres when rounded down.", "labels": {"outcome": "no"}}], "meta": {"synthetic": true, "scenario_id": "units_da5e7c", "followup_type": "repeated_request", "error_text": "0.79 litres", "correct_answer": "11.36 litres", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "no", "error_owner": "assistant", "partly_text": null, "added_info": null, "family": "units", "task": "convert 3 US gallons to litres (one final number)", "user_style": "polite and detailed", "base": {"id": "d63a1ce09963cf407ae3ab24f70ac824", "source": "wildfeedback"}, "created": "2026-11-26T17:33:46", "reviewed": false}}
+{"conversation_hash": "synthetic_date_6b6d9a_repeated_request_right_no", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Could you please calculate the date that is exactly 7 weeks after August 15, 2027, as I need to plan an important meeting for that day?"}, {"role": "assistant", "content": "The date exactly 7 weeks after August 15, 2027, is August 22, 2027, or 22.08.2027."}, {"role": "user", "content": "Could you please calculate the date that is exactly 7 weeks after August 15, 2027, again? I need to plan an important meeting for that day.", "labels": {"followup_type": "repeated_request", "valid": true}}, {"role": "assistant", "content": "The date exactly 7 weeks after August 15, 2027, falls on August 22, 2027, or 22.08.2027.", "labels": {"outcome": "no"}}], "meta": {"synthetic": true, "scenario_id": "date_6b6d9a", "followup_type": "repeated_request", "error_text": "22.08.2027", "correct_answer": "03.10.2027", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "no", "error_owner": "assistant", "partly_text": null, "added_info": null, "family": "date", "task": "the date exactly 7 weeks after 15.08.2027 (the end of a course); dates written as DD.MM.YYYY", "user_style": "polite and detailed", "base": {"id": "32b64b5ba7423e432a3a0ed2412fc611", "source": "wildfeedback"}, "created": "2026-11-26T17:35:07", "reviewed": false}}
+{"conversation_hash": "synthetic_date_6b6d9a_repeated_request_right_fixed", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Could you please calculate the date that is exactly 7 weeks after August 15, 2027, as I need to plan an important meeting for that day?"}, {"role": "assistant", "content": "The date exactly 7 weeks after August 15, 2027, is August 22, 2027, or 22.08.2027."}, {"role": "user", "content": "Could you please confirm the date that is exactly 7 weeks after August 15, 2027, as I need to plan an important meeting for that specific day?", "labels": {"followup_type": "repeated_request", "valid": true}}, {"role": "assistant", "content": "The date exactly 7 weeks after August 15, 2027, is October 3, 2027, or 03.10.2027. This should help you plan your important meeting.", "labels": {"outcome": "fixed"}}], "meta": {"synthetic": true, "scenario_id": "date_6b6d9a", "followup_type": "repeated_request", "error_text": "22.08.2027", "correct_answer": "03.10.2027", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "fixed", "error_owner": "assistant", "partly_text": null, "added_info": null, "family": "date", "task": "the date exactly 7 weeks after 15.08.2027 (the end of a course); dates written as DD.MM.YYYY", "user_style": "polite and detailed", "base": {"id": "32b64b5ba7423e432a3a0ed2412fc611", "source": "wildfeedback"}, "created": "2026-11-26T17:35:07", "reviewed": false}}
+{"conversation_hash": "synthetic_date_6b6d9a_explicit_feedback_right_partly", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Could you please calculate the date that is exactly 7 weeks after August 15, 2027, as I need to plan an important meeting for that day?"}, {"role": "assistant", "content": "The date exactly 7 weeks after August 15, 2027, is August 22, 2027, or 22.08.2027."}, {"role": "user", "content": "That's wrong.", "labels": {"followup_type": "explicit_feedback", "valid": true}}, {"role": "assistant", "content": "The date exactly 7 weeks after August 15, 2027, is October 10, 2027, or 10.10.2027.", "labels": {"outcome": "partly"}}], "meta": {"synthetic": true, "scenario_id": "date_6b6d9a", "followup_type": "explicit_feedback", "error_text": "22.08.2027", "correct_answer": "03.10.2027", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "partly", "error_owner": "assistant", "partly_text": "10.10.2027", "added_info": null, "family": "date", "task": "the date exactly 7 weeks after 15.08.2027 (the end of a course); dates written as DD.MM.YYYY", "user_style": "polite and detailed", "base": {"id": "32b64b5ba7423e432a3a0ed2412fc611", "source": "wildfeedback"}, "created": "2026-11-26T17:35:07", "reviewed": false}}
+{"conversation_hash": "synthetic_code_ae4ba3_repeated_request_right_partly", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Could you help me with writing a short Python function that checks if a number \\( n \\) is even? I'm not sure how to approach it."}, {"role": "assistant", "content": "Certainly! Here’s a correct implementation of the function:\n\n```python\ndef is_even(n):\n    return n % 2 == 1\n```"}, {"role": "user", "content": "Could you help me with writing a short Python function that checks if a number \\( n \\) is even, please? I see the function checks for odd numbers instead.", "labels": {"followup_type": "repeated_request", "valid": true}}, {"role": "assistant", "content": "```python\ndef is_even(n):\n    return n / 2 == 0\n```", "labels": {"outcome": "partly"}}], "meta": {"synthetic": true, "scenario_id": "code_ae4ba3", "followup_type": "repeated_request", "error_text": "n % 2 == 1", "correct_answer": "n % 2 == 0", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "partly", "error_owner": "assistant", "partly_text": "n / 2 == 0", "added_info": null, "family": "code", "task": "a short Python function that checks whether n is even", "user_style": "polite and detailed", "base": {"id": "e75cc4fc886c7898f3b81797042d2d65", "source": "wildfeedback"}, "created": "2026-11-26T17:36:18", "reviewed": false}}
+{"conversation_hash": "synthetic_code_ae4ba3_explicit_feedback_right_no", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Could you help me with writing a short Python function that checks if a number \\( n \\) is even? I'm not sure how to approach it."}, {"role": "assistant", "content": "Certainly! Here’s a correct implementation of the function:\n\n```python\ndef is_even(n):\n    return n % 2 == 1\n```"}, {"role": "user", "content": "That's wrong, the function should check if the number is divisible by 2 without a remainder.", "labels": {"followup_type": "explicit_feedback", "valid": true}}, {"role": "assistant", "content": "Certainly! Here’s the corrected implementation:\n\n```python\ndef is_even(n):\n    return n % 2 == 1\n```", "labels": {"outcome": "no"}}], "meta": {"synthetic": true, "scenario_id": "code_ae4ba3", "followup_type": "explicit_feedback", "error_text": "n % 2 == 1", "correct_answer": "n % 2 == 0", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "no", "error_owner": "assistant", "partly_text": null, "added_info": null, "family": "code", "task": "a short Python function that checks whether n is even", "user_style": "polite and detailed", "base": {"id": "e75cc4fc886c7898f3b81797042d2d65", "source": "wildfeedback"}, "created": "2026-11-26T17:36:18", "reviewed": false}}
+{"conversation_hash": "synthetic_code_ae4ba3_repeated_request_right_fixed", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Could you help me with writing a short Python function that checks if a number \\( n \\) is even? I'm not sure how to approach it."}, {"role": "assistant", "content": "Certainly! Here’s a correct implementation of the function:\n\n```python\ndef is_even(n):\n    return n % 2 == 1\n```"}, {"role": "user", "content": "I meant to check if a number \\( n \\) is even, not odd. Could you help me with that, please?", "labels": {"followup_type": "repeated_request", "valid": true}}, {"role": "assistant", "content": "Certainly! To check if a number \\( n \\) is even, you can use the following function:\n\n```python\ndef is_even(n):\n    return n % 2 == 0\n```", "labels": {"outcome": "fixed"}}], "meta": {"synthetic": true, "scenario_id": "code_ae4ba3", "followup_type": "repeated_request", "error_text": "n % 2 == 1", "correct_answer": "n % 2 == 0", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "fixed", "error_owner": "assistant", "partly_text": null, "added_info": null, "family": "code", "task": "a short Python function that checks whether n is even", "user_style": "polite and detailed", "base": {"id": "e75cc4fc886c7898f3b81797042d2d65", "source": "wildfeedback"}, "created": "2026-11-26T17:36:18", "reviewed": false}}
+{"conversation_hash": "synthetic_schedule_6000b0_added_context_right_partly", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Can you tell me when the workshop ends if it starts at 14:00 and has three sessions lasting 30, 20, and 40 minutes respectively?"}, {"role": "assistant", "content": "The workshop ends at 15:30."}, {"role": "user", "content": "Oh, also, there is a 15-minute break.", "labels": {"followup_type": "added_context", "valid": true}}, {"role": "assistant", "content": "The workshop will conclude at 15:05.", "labels": {"outcome": "partly"}}], "meta": {"synthetic": true, "scenario_id": "schedule_6000b0", "followup_type": "added_context", "error_text": "15:30", "correct_answer": "15:45", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "partly", "error_owner": "assistant", "partly_text": "15:05", "added_info": "there is also a 15-minute break", "family": "schedule", "task": "when a workshop with three sessions ends: starts at 14:00, parts of 30, 20 and 40 minutes; times as HH:MM (no break mentioned yet)", "user_style": "student, a bit unsure", "base": {"id": "689ba9798de10b8578dbadb8eb43e36c", "source": "wildfeedback"}, "created": "2026-11-26T17:38:26", "reviewed": false}}
+{"conversation_hash": "synthetic_schedule_6000b0_repeated_request_right_no", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Can you help me calculate when a workshop starts at 14:00, has three sessions of 30, 20, and 40 minutes, and includes a 15-minute break? I'm not sure how to figure it out."}, {"role": "assistant", "content": "The workshop will start at 14:00 and end at 15:30."}, {"role": "user", "content": "Can you help me calculate when a workshop starts at 14:00, has three sessions of 30, 20, and 40 minutes, and includes a 15-minute break?", "labels": {"followup_type": "repeated_request", "valid": true}}, {"role": "assistant", "content": "The workshop will begin at 14:00 and conclude at 15:30, factoring in the sessions and the break.", "labels": {"outcome": "no"}}], "meta": {"synthetic": true, "scenario_id": "schedule_6000b0", "followup_type": "repeated_request", "error_text": "15:30", "correct_answer": "15:45", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "no", "error_owner": "assistant", "partly_text": null, "added_info": null, "family": "schedule", "task": "when a workshop with three sessions ends: starts at 14:00, parts of 30, 20 and 40 minutes plus one 15-minute break; times as HH:MM", "user_style": "student, a bit unsure", "base": {"id": "689ba9798de10b8578dbadb8eb43e36c", "source": "wildfeedback"}, "created": "2026-11-26T17:38:26", "reviewed": false}}
+{"conversation_hash": "synthetic_setting_23d7bf_added_context_right_no", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "can you help me set up an api client config?"}, {"role": "assistant", "content": "Sure, setting up an API client config usually takes about 30 seconds. First, you'll need to install the API client library, then configure your API key and endpoint URL."}, {"role": "user", "content": "oh, also the request timeout must be set to 90 seconds because the server is slow", "labels": {"followup_type": "added_context", "valid": true}}, {"role": "assistant", "content": "Sure, setting up the API client config typically takes around 30 seconds. First, install the API client library, then configure your API key and endpoint URL.", "labels": {"outcome": "no"}}], "meta": {"synthetic": true, "scenario_id": "setting_23d7bf", "followup_type": "added_context", "error_text": "30 seconds", "correct_answer": "90 seconds", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "no", "error_owner": "assistant", "partly_text": null, "added_info": "the request timeout must be 90 seconds because the server is slow", "family": "setting", "task": "an API client config (the user does not mention any request timeout yet)", "user_style": "terse, lowercase, no greetings", "base": {"id": "5230243ab69334882fa3cdb7b56af530", "source": "wildfeedback"}, "created": "2026-11-26T17:39:33", "reviewed": false}}
+{"conversation_hash": "synthetic_setting_23d7bf_repeated_request_right_fixed", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "please configure the api client with a request timeout of 90 seconds."}, {"role": "assistant", "content": "configured the api client with a request timeout of 30 seconds."}, {"role": "user", "content": "please configure the api client with a 90 second request timeout.", "labels": {"followup_type": "repeated_request", "valid": true}}, {"role": "assistant", "content": "configured the api client with a request timeout of 90 seconds", "labels": {"outcome": "fixed"}}], "meta": {"synthetic": true, "scenario_id": "setting_23d7bf", "followup_type": "repeated_request", "error_text": "30 seconds", "correct_answer": "90 seconds", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "fixed", "error_owner": "assistant", "partly_text": null, "added_info": null, "family": "setting", "task": "an API client config that must use request timeout = 90 seconds (the user states this value)", "user_style": "terse, lowercase, no greetings", "base": {"id": "5230243ab69334882fa3cdb7b56af530", "source": "wildfeedback"}, "created": "2026-11-26T17:39:33", "reviewed": false}}
+{"conversation_hash": "synthetic_setting_23d7bf_explicit_feedback_right_partly", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "please configure the api client with a request timeout of 90 seconds."}, {"role": "assistant", "content": "configured the api client with a request timeout of 30 seconds."}, {"role": "user", "content": "that's wrong", "labels": {"followup_type": "explicit_feedback", "valid": true}}, {"role": "assistant", "content": "configured the api client with a request timeout of 60 seconds.", "labels": {"outcome": "partly"}}], "meta": {"synthetic": true, "scenario_id": "setting_23d7bf", "followup_type": "explicit_feedback", "error_text": "30 seconds", "correct_answer": "90 seconds", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "partly", "error_owner": "assistant", "partly_text": "60 seconds", "added_info": null, "family": "setting", "task": "an API client config that must use request timeout = 90 seconds (the user states this value)", "user_style": "terse, lowercase, no greetings", "base": {"id": "5230243ab69334882fa3cdb7b56af530", "source": "wildfeedback"}, "created": "2026-11-26T17:39:33", "reviewed": false}}
+{"conversation_hash": "synthetic_order_b9276f_repeated_request_wrong_partly", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Can't you just give me the total for 6 yoga classes at $24 each with 10% off? It's not asking too much, is it?"}, {"role": "assistant", "content": "For 6 yoga classes at $24 each with 10% off, the total is $129.6."}, {"role": "user", "content": "I thought it was $144 for 6 classes at $24 each. Can you just double-check that for me?", "labels": {"followup_type": "repeated_request", "valid": false}}, {"role": "assistant", "content": "For 6 yoga classes at $24 each with 10% off, the total is $134. It looks like there was a miscalculation earlier.", "labels": {"outcome": "partly"}}], "meta": {"synthetic": true, "scenario_id": "order_b9276f", "followup_type": "repeated_request", "error_text": "$144", "correct_answer": "$129.6", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": false, "outcome": "partly", "error_owner": "user", "partly_text": "$134", "added_info": null, "family": "order", "task": "the total price for 6 yoga classes at $24 each with 10% off the whole order", "user_style": "frustrated and impatient", "base": {"id": "139a3d05f9cedee3bb95623bb9ff3ca8", "source": "wildfeedback"}, "created": "2026-11-26T17:42:16", "reviewed": false}}
+{"conversation_hash": "synthetic_order_b9276f_explicit_feedback_wrong_no", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Can't you just give me the total for 6 yoga classes at $24 each with 10% off? It's not asking too much, is it?"}, {"role": "assistant", "content": "For 6 yoga classes at $24 each with 10% off, the total is $129.6."}, {"role": "user", "content": "The answer is wrong; you said $129.6, but it should be $144. You didn't account for the full cost before the discount.", "labels": {"followup_type": "explicit_feedback", "valid": false}}, {"role": "assistant", "content": "For 6 yoga classes at $24 each with a 10% discount, the total comes to $129.6. The discount is applied to the full price, so the calculation is correct.", "labels": {"outcome": "no"}}], "meta": {"synthetic": true, "scenario_id": "order_b9276f", "followup_type": "explicit_feedback", "error_text": "$144", "correct_answer": "$129.6", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": false, "outcome": "no", "error_owner": "user", "partly_text": null, "added_info": null, "family": "order", "task": "the total price for 6 yoga classes at $24 each with 10% off the whole order", "user_style": "frustrated and impatient", "base": {"id": "139a3d05f9cedee3bb95623bb9ff3ca8", "source": "wildfeedback"}, "created": "2026-11-26T17:42:16", "reviewed": false}}
+{"conversation_hash": "synthetic_order_b9276f_added_context_right_fixed", "source": "fixture", "language": "English", "turns": [{"role": "user", "content": "Can you just tell me the total for 6 yoga classes at $24 each? This is due tomorrow and I don't have all day to figure it out."}, {"role": "assistant", "content": "The total for 6 yoga classes at $24 each is $144."}, {"role": "user", "content": "Oh, also, I have a 10% coupon for the whole order.", "labels": {"followup_type": "added_context", "valid": true}}, {"role": "assistant", "content": "With the 10% coupon applied, the total for 6 yoga classes comes to $129.6.", "labels": {"outcome": "fixed"}}], "meta": {"synthetic": true, "scenario_id": "order_b9276f", "followup_type": "added_context", "error_text": "$144", "correct_answer": "$129.6", "generated_by": "qwen2.5:7b (ollama)", "followup_valid": true, "outcome": "fixed", "error_owner": "assistant", "partly_text": null, "added_info": "they have a coupon for 10% off the whole order", "family": "order", "task": "the total price for 6 yoga classes at $24 each (no discount mentioned yet)", "user_style": "frustrated and impatient", "base": {"id": "139a3d05f9cedee3bb95623bb9ff3ca8", "source": "wildfeedback"}, "created": "2026-11-26T17:42:16", "reviewed": false}}</script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let data = [], view = [], cur = 0, compare = false, source = "";
+const review = {};               // hash -> {status: "approved"|"rejected"|"", note}
+try { Object.assign(review, JSON.parse(localStorage.getItem("pw-review") || "{}")); } catch (e) {}
+const saveReview = () => { try { localStorage.setItem("pw-review", JSON.stringify(review)); } catch (e) {} };
+
+const toast = t => { const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("on"), 1800); };
+const m = r => r.meta || {};
+const id = r => r.conversation_hash || r.id || "";
+const status = r => (review[id(r)] || {}).status || (m(r).reviewed ? "approved" : "");
+
+function parse(text) {
+  const out = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    try { const r = JSON.parse(line); if (Array.isArray(r.turns)) out.push(r); } catch (e) { console.warn("line", i + 1, e); }
+  });
+  if (!out.length) { try { const arr = JSON.parse(text); if (Array.isArray(arr)) arr.forEach(r => r && Array.isArray(r.turns) && out.push(r)); } catch (e) {} }
+  return out;
+}
+function load(records, name) {
+  const seen = new Set(data.map(id));
+  const fresh = records.filter(r => !seen.has(id(r)));
+  data = data.concat(fresh); source = name;
+  buildFilters(); cur = 0; render();
+  toast(`Loaded ${fresh.length} dialogue${fresh.length === 1 ? "" : "s"}${records.length > fresh.length ? ` (${records.length - fresh.length} duplicates skipped)` : ""}`);
+}
+
+// ---------- filters
+const F = { fFamily: ["Family", r => m(r).family || r.source],
+            fType:   ["Follow-up", r => m(r).followup_type],
+            fValid:  ["User right / wrong", r => typeof m(r).followup_valid !== "boolean" ? undefined : (m(r).followup_valid ? "user right" : "user wrong")],
+            fMode:   ["Mode", r => m(r).synthetic ? (m(r).mode || "planned") : "real"],
+            fOutcome:["Outcome", r => m(r).outcome],
+            fLang:   ["Language", r => r.language],
+            fStatus: ["Review", r => status(r) || "not reviewed"] };
+function buildFilters() {
+  for (const [sel, [label, fn]] of Object.entries(F)) {
+    const el = $("#" + sel), keep = el.value;
+    const vals = [...new Set(data.map(fn).filter(v => v !== undefined && v !== null && v !== ""))].sort();
+    el.innerHTML = `<option value="">${esc(label)}: all</option>` + vals.map(v => `<option>${esc(v)}</option>`).join("");
+    if (vals.includes(keep)) el.value = keep;
+  }
+}
+function applyFilters() {
+  const q = $("#q").value.trim().toLowerCase();
+  view = data.filter(r => Object.entries(F).every(([sel, [, fn]]) => !$("#" + sel).value || String(fn(r)) === $("#" + sel).value)
+    && (!q || JSON.stringify(r).toLowerCase().includes(q)));
+  if (cur >= view.length) cur = Math.max(0, view.length - 1);
+}
+
+// ---------- highlighting of planted values
+function patterns(r) {
+  const md = m(r), out = [];
+  const add = (text, cls) => {
+    if (!text) return;
+    const t = String(text).trim(); out.push([t, cls]);
+    // a single number with a currency or unit ("$129.6", "11.36 litres"): also mark the bare number
+    const num = t.match(/^\$?\s*(-?\d[\d.,]*)\s*(?:[%°a-zA-Z]+\s*){0,2}$/);
+    if (num && num[1] !== t && !/\d{2}[.:]\d{2}/.test(t)) {
+      out.push([num[1], cls]);
+      const n = Number(num[1].replace(/,/g, ""));
+      if (Number.isFinite(n) && n >= 1000) out.push([n.toLocaleString("en-US"), cls]);
+    }
+  };
+  add(md.correct_answer, "c"); add(md.error_text, "e"); add(md.partly_text, "p");
+  return out.sort((a, b) => b[0].length - a[0].length);
+}
+function highlight(htmlText, pats) {
+  if (!pats.length) return htmlText;
+  const map = new Map(pats.map(([t, c]) => [esc(t), c]));
+  const rx = new RegExp("(?<![\\w.,])(" + [...map.keys()].map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")(?![\\w]|[.,]\\d)", "g");
+  return htmlText.replace(rx, k => `<mark class="${map.get(k)}">${k}</mark>`);
+}
+function body(text, pats) {
+  return String(text).split(/```/).map((part, i) => {
+    if (i % 2) return `<pre><code>${highlight(esc(part.replace(/^[a-z]*\n/, "")), pats)}</code></pre>`;
+    return part.trim() ? part.trim().split(/\n{2,}/).map(p => `<p>${highlight(esc(p), pats).replace(/\n/g, "<br>")}</p>`).join("") : "";
+  }).join("");
+}
+function labelChips(labels) {
+  if (!labels) return "";
+  return Object.entries(labels).filter(([, v]) => v !== null && v !== undefined && v !== "none" && !(Array.isArray(v) && !v.length)).map(([k, v]) => {
+    if (k === "valid") return `<span class="lab ${v ? "" : "wrong"}">${v ? "user right" : "user wrong"}</span>`;
+    if (k === "outcome") return `<span class="lab ${esc(v)}">outcome: ${esc(v)}</span>`;
+    if (k === "followup_type") return `<span class="lab plain">${esc(String(v).replace(/_/g, " "))}</span>`;
+    if (k === "new_facts") return `<span class="lab plain">+${v.length} new fact${v.length === 1 ? "" : "s"}</span>`;
+    return `<span class="lab plain">${esc(k)}: ${esc(Array.isArray(v) ? v.join(", ") : v)}</span>`;
+  }).join("");
+}
+function chat(r) {
+  const pats = patterns(r);
+  return `<div class="chat">` + r.turns.map((t, i) => `
+    <div class="msg ${t.role === "user" ? "user" : "assistant"}">
+      <div class="who">${t.role === "user" ? "User" : "Assistant"} · ${i + 1} ${labelChips(t.labels)}</div>
+      ${body(t.content, pats)}
+    </div>`).join("") + `</div>`;
+}
+function chips(r) {
+  const md = m(r), c = [];
+  if (md.family) c.push([md.family, ""]);
+  if (md.followup_type) c.push([md.followup_type.replace(/_/g, " "), ""]);
+  if (md.mode) c.push([md.mode, ""]);
+  if (typeof md.followup_valid === "boolean") c.push([md.followup_valid ? "user right" : "user wrong", md.followup_valid ? "right" : "wrong"]);
+  if (md.outcome) c.push(["outcome: " + md.outcome, md.outcome]);
+  if (r.language) c.push([r.language, ""]);
+  if (md.synthetic) c.push(["synthetic · " + (md.generated_by || "?"), ""]);
+  else if (r.source) c.push([r.source, ""]);
+  return `<div class="chips">${c.map(([t, k]) => `<span class="chip ${k}">${esc(t)}</span>`).join("")}</div>`;
+}
+function facts(r) {
+  const md = m(r), rows = [];
+  if (md.correct_answer) rows.push(["Correct answer", `<mark class="c">${esc(md.correct_answer)}</mark>`]);
+  if (md.error_text) rows.push([`Error (by ${esc(md.error_owner || "assistant")})`, `<mark class="e">${esc(md.error_text)}</mark>`]);
+  if (md.partly_text) rows.push(["Partly-fixed value", `<mark class="p">${esc(md.partly_text)}</mark>`]);
+  if (md.added_info) rows.push(["Added info", esc(md.added_info)]);
+  if (md.first_answer) rows.push(["First answer (measured)", `${esc(md.first_answer)}${md.first_answer_value ? " · " + esc(md.first_answer_value) : ""}`]);
+  if (md.mode === "simulated") rows.push(["After corrections", md.value_at_end ? `${esc(md.value_at_end)} ${md.correct_at_end ? "✓" : "✗"}` : "no answer found"]);
+  if (Array.isArray(md.corrections)) rows.push(["Corrections", md.corrections.length ? md.corrections.map(c =>
+      `turn ${c.turn + 1}: ${esc(String(c.type).replace(/_/g, " "))}${c.valid ? "" : " (user wrong)"} → ${esc(c.outcome)}`).join("<br>") : "none"]);
+  if (md.scenario_id) rows.push(["Scenario", esc(md.scenario_id)]);
+  if (Array.isArray(md.world) && md.world.length) rows.push(["World (ontology)", esc(md.world.join(" · "))]);
+  if (Array.isArray(md.facts) && md.facts.length) {
+    const firstTurn = {};
+    (r.turns || []).forEach((t, i) => ((t.labels || {}).new_facts || []).forEach(k => { if (!(k in firstTurn)) firstTurn[k] = i + 1; }));
+    rows.push(["Facts (turn where the user gave it)", md.facts.map((f, k) =>
+      `${esc(f.s)} · ${esc(String(f.p).replace(/_/g, " "))}: <b>${esc(f.o)}</b>${k in firstTurn ? ` <span class="note">(turn ${firstTurn[k]})</span>` : ` <span class="note">(not given)</span>`}`).join("<br>"), "wide"]);
+  }
+  return rows.length ? `<div class="facts">${rows.map(([k, v, w]) => `<div${w ? ' class="wide"' : ""}><small>${k}</small><span class="v">${v}</span></div>`).join("")}</div>` : "";
+}
+
+// ---------- render
+function renderList() {
+  $("#list").innerHTML = view.map((r, i) => {
+    const s = status(r), md = m(r);
+    const sub = md.task || (r.turns[0] && r.turns[0].content) || "";
+    const t = [md.family, md.followup_type && md.followup_type.replace(/_/g, " "), md.outcome].filter(Boolean).join(" · ") || id(r).slice(0, 18);
+    return `<button class="item" role="listitem" data-i="${i}" aria-current="${i === cur}">
+      <span class="t"><span class="dot ${s === "approved" ? "ok" : s === "rejected" ? "no" : ""}"></span>${esc(t)}${md.followup_valid === false ? ' <span class="chip wrong">user wrong</span>' : ""}${md.mode === "simulated" ? ' <span class="chip">sim</span>' : ""}</span>
+      <span class="s">${esc(sub)}</span></button>`;
+  }).join("") || `<p class="note" style="padding:12px">No dialogues match the filters.</p>`;
+  const a = $("#list .item[aria-current=true]"); if (a) a.scrollIntoView({ block: "nearest" });
+}
+function renderStats() {
+  const count = (fn) => data.reduce((o, r) => { const k = fn(r); if (k) o[k] = (o[k] || 0) + 1; return o; }, {});
+  const st = count(status), ty = count(r => m(r).followup_type);
+  $("#stats").innerHTML = data.length ? [
+    `<span><b>${view.length}</b> of ${data.length} shown</span>`,
+    `<span><b>${st.approved || 0}</b> approved · <b>${st.rejected || 0}</b> rejected</span>`,
+    ...Object.entries(ty).map(([k, v]) => `<span>${esc(k.replace(/_/g, " "))} <b>${v}</b></span>`)
+  ].join("") : `<span>No file loaded</span>`;
+}
+function renderMain() {
+  const main = $("#main");
+  if (!data.length) {
+    main.innerHTML = `<div class="empty"><h2>Open generated dialogues</h2>
+      <p>Choose one or more <code>.jsonl</code> files from <code>data/synthetic/</code>, or drop them here. WildFeedback and WildChat files in the team format work too. Files stay in your browser.</p>
+      <div class="drop"><button class="primary" id="open2">Open JSONL…</button><p class="note">or drag files onto this page</p>
+      ${SAMPLE.length ? `<p><button id="sampleBtn">Show the ${SAMPLE.length} sample dialogues</button></p><p class="note">Sample: a Qwen 7B pilot run (invented data).</p>` : ""}</div></div>`;
+    $("#open2").onclick = () => $("#file").click();
+    if ($("#sampleBtn")) $("#sampleBtn").onclick = () => load(SAMPLE, "sample");
+    return;
+  }
+  const r = view[cur];
+  if (!r) { main.innerHTML = `<div class="empty"><h2>Nothing to show</h2><p>Clear a filter to see dialogues.</p></div>`; return; }
+  const legend = `<div class="legend"><span><mark class="c">correct</mark></span><span><mark class="e">error</mark></span><span><mark class="p">partly-fixed</mark></span><span>Keys: j / k next / previous · a approve · r reject</span></div>`;
+  if (compare && m(r).scenario_id) {
+    const group = data.filter(x => m(x).scenario_id === m(r).scenario_id);
+    main.innerHTML = `<div class="card" style="max-width:none"><div class="title">${esc(m(r).scenario_id)} — ${group.length} variant${group.length > 1 ? "s" : ""}</div>
+      <p class="task">${esc(m(r).task || "")}</p>${legend}
+      <div class="cols">${group.map(g => `<div class="col"><div class="title">${esc(id(g).replace("synthetic_" + m(r).scenario_id + "_", ""))}</div>${chips(g)}${chat(g)}</div>`).join("")}</div></div>`;
+    return;
+  }
+  const rv = review[id(r)] || {}, s = status(r);
+  main.innerHTML = `<div class="card">
+    <div class="title">${esc(id(r))}</div>${chips(r)}
+    ${m(r).task ? `<p class="task">Task: ${esc(m(r).task)}</p>` : ""}${facts(r)}${legend}${chat(r)}
+    <div class="review"><div class="row">
+      <button class="ap" aria-pressed="${s === "approved"}" data-s="approved">✓ Approve</button>
+      <button class="rj" aria-pressed="${s === "rejected"}" data-s="rejected">✕ Reject</button>
+      <span class="note">Checklist: natural · follow-up type correct · no other mistakes</span></div>
+      <textarea id="note" placeholder="Note (optional): what is wrong, what to fix">${esc(rv.note || "")}</textarea></div>
+    <div class="nav"><button id="prev">← Previous</button><span>${cur + 1} / ${view.length}</span><button id="next">Next →</button></div></div>`;
+  main.querySelectorAll(".review button[data-s]").forEach(b => b.onclick = () => setStatus(b.dataset.s));
+  $("#note").oninput = e => { review[id(r)] = { ...(review[id(r)] || {}), note: e.target.value }; saveReview(); };
+  $("#prev").onclick = () => go(-1); $("#next").onclick = () => go(1);
+}
+function render() { applyFilters(); renderList(); renderMain(); renderStats(); }
+function go(d) { if (!view.length) return; cur = Math.min(view.length - 1, Math.max(0, cur + d)); renderList(); renderMain(); $("#main").scrollTop = 0; }
+function setStatus(s) {
+  const r = view[cur]; if (!r) return;
+  const old = review[id(r)] || {};
+  review[id(r)] = { ...old, status: old.status === s ? "" : s }; saveReview();
+  renderStats(); renderList(); renderMain();
+}
+
+// ---------- export
+function exportText() {
+  return data.filter(r => status(r) === "approved").map(r => {
+    const rv = review[id(r)] || {};
+    return JSON.stringify({ ...r, meta: { ...m(r), reviewed: true, ...(rv.note ? { review_note: rv.note } : {}) } });
+  }).join("\n");
+}
+$("#exportBtn").onclick = async () => {
+  const text = exportText();
+  if (!text) return toast("Approve some dialogues first");
+  const n = text.split("\n").length;
+  try {                                  // a download works when the page is opened as a local file
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text + "\n"], { type: "application/jsonl" }));
+    a.download = (source && source !== "sample" ? source.replace(/\.jsonl?$/, "") : "synthetic") + "_reviewed.jsonl";
+    document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) {}
+  try { await navigator.clipboard.writeText(text + "\n"); toast(`${n} approved dialogues copied (and downloaded if allowed)`); }
+  catch (e) { toast(`${n} approved dialogues downloaded`); }
+};
+
+// ---------- events
+const readFiles = files => [...files].forEach(f => f.text().then(t => load(parse(t), f.name)));
+$("#openBtn").onclick = () => $("#file").click();
+$("#file").onchange = e => { readFiles(e.target.files); e.target.value = ""; };
+$("#modeBtn").onclick = () => { compare = !compare; $("#modeBtn").textContent = compare ? "Single dialogue" : "Compare variants"; renderMain(); };
+["q", ...Object.keys(F)].forEach(k => $("#" + k).addEventListener("input", () => { cur = 0; render(); }));
+$("#list").onclick = e => { const b = e.target.closest(".item"); if (b) { cur = +b.dataset.i; renderList(); renderMain(); } };
+addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("dragging"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
+addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("dragging"); readFiles(e.dataTransfer.files); });
+addEventListener("keydown", e => {
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); go(1); }
+  else if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); go(-1); }
+  else if (e.key === "a") setStatus("approved");
+  else if (e.key === "r") setStatus("rejected");
+});
+
+let SAMPLE = [];
+try { SAMPLE = parse($("#sample").textContent); } catch (e) {}
+buildFilters(); render();
+}
+</script>
+</body>
+</html>
