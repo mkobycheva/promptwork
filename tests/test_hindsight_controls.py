@@ -57,6 +57,35 @@ def test_control_schema():
         assert c['messages_x'][0]['role'] == 'user'
 
 
+def test_expanded_dialogues_have_three_pairs_and_shared_reference():
+    from promptwork.loaders.schema import from_disk
+    from promptwork.hindsight.interactions import extract_interactions
+
+    cases = load_cases()
+    conversations = []
+    for case in cases:
+        dialogues = case['dialogues']
+        assert len(dialogues) == 4
+        assert {d['meta']['followup_type'] for d in dialogues} == set(case['followups'])
+        assert len({d['turns'][-1]['content'] for d in dialogues}) == 1
+        for dialogue in dialogues:
+            conversation = from_disk(dialogue)
+            conversations.append(conversation)
+            turns = conversation['turns']
+            assert [t['role'] for t in turns] == ['user', 'assistant'] * 3
+            assert all(t['content'].strip() for t in turns)
+            assert turns[0] == case['messages_x'][0]
+            assert turns[1]['content'] == case['y']
+            kind = dialogue['meta']['followup_type']
+            assert turns[2]['content'] == case['followups'][kind]
+            assert dialogue['meta']['scenario_id'] == case['id']
+            interactions = extract_interactions([conversation])
+            assert [i.msg_index for i in interactions] == [2, 4]
+            assert [i.user_turn_no for i in interactions] == [2, 3]
+    assert len(conversations) == 48
+    assert len({c['id'] for c in conversations}) == 48
+
+
 def test_offsets_and_eos_exclusion():
     case = synthetic_cases()[0]
     tok = OffsetTokenizer()
