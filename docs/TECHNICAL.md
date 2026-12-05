@@ -93,8 +93,12 @@ user_relevance='none'. No formula or default changed in the package migration.
 - `user_only`: user evidence only; assistant text can still be a relevance anchor.
 - `assistant_only`: assistant evidence only; users receive zero gain.
 
-Disabled turns retain chunk counts and report unit weights, zero active chunks
-and zero gain. Assistant relevance always uses the last nonempty user message.
+score_dialogue() returns DialogueScore(turns), with only index, role and ig per
+TurnScore. Input indices and supported roles are preserved; disabled and empty
+turns have zero gain. Chunk counts, weights, cumulative gains, dialogue totals,
+by_role() and user_share are no longer returned. Segmentation and relevance
+weights still participate in exactly the same posterior update. Assistant
+relevance always uses the last nonempty user message.
 For enabled users, `user_relevance` is `none` (unit weights), `first_user`, or
 `previous_assistant`. These user weights are experimental. Anchors are stripped,
 nonempty full messages; ignored roles never become anchors. Texts are deduplicated
@@ -271,13 +275,17 @@ without --download that command only checks cache. Scoring never downloads model
 All scoring commands write numeric-only turns.csv with conversation_id, source,
 language, msg_index, user_turn_no, config and axis columns. Common columns include
 sem_bits, UIG_bits, hs_mean_A_bits and hs_mean_abs_A_bits; unavailable axes/turns
-have empty fields. Hindsight has no auxiliary score columns. Gaussian diagnostics
-currently retain their original names/definitions; their cleanup is a subsequent
-refactor step. Keys include config for
-the Gaussian-only comparison grid. Gaussian canonical gains use unrounded values.
+have empty fields. Neither Gaussian nor hindsight adds diagnostic score columns.
+Keys include config for the Gaussian-only comparison grid, which retains its seven
+configurations. Gaussian canonical gains use unrounded values. The Gaussian-only
+stdout summary reports mean/median user-turn sem_bits per language and config,
+without dialogue totals, user_share, cumulative gain or relevance-filter counts.
 
-Gaussian wildchat_scores.csv/wildchat_turns.csv, combined_turns.csv,
-screened_turns.csv and hindsight_interactions.csv remain during output cleanup.
+Gaussian-only scoring writes turns.csv, selected_hashes.txt and run_manifest.json
+(plus run.log through the CLI). The former wildchat_scores.csv and
+wildchat_turns.csv exports have been removed. Joint combined_turns.csv,
+screened_turns.csv and standalone hindsight_interactions.csv remain during
+output cleanup.
 Joint figures are plain numeric scatter plots: axes.png replaces quadrants.png,
 and three_axes.png compares Gaussian/UIG/hindsight without labels, category colours
 or thresholds. Signed UIG has a zero line. First user turns have Gaussian only

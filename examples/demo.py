@@ -24,17 +24,14 @@ def main():
     modes = ['none', 'first_user', 'previous_assistant']
     results = [score_dialogue(TURNS, embedder, IGConfig(user_relevance=mode)) for mode in modes]
     print('Fictional accounting example, not tax advice. Gains in nats.\n')
-    print(f'{"turn / role":<19}' + ' | '.join(f'{m:^44}' for m in modes))
-    print(f'{"":<19}' + ' | '.join(f'{"chunks  mean weight      IG    cumulative":^44}' for _ in modes))
+    print(f'{"turn / role":<19}' + ' | '.join(f'{m:^12}' for m in modes))
+    print(f'{"":<19}' + ' | '.join(f'{"IG (nats)":^12}' for _ in modes))
     for i, source in enumerate(TURNS):
         cells = []
         for result in results:
             t = result.turns[i]
-            mean = sum(t.weights) / t.n_chunks if t.n_chunks else 0
-            cells.append(f'{t.n_chunks:6d} {mean:12.4f} {t.ig:9.4f} {t.cumulative_ig:12.4f}')
+            cells.append(f'{t.ig:12.4f}')
         print(f'{i}: {source["role"]:<16}' + ' | '.join(cells))
-    print('\nUser share: ' + ' | '.join(f'{mode}={result.user_share:.3f}' for mode, result in zip(modes, results)))
-
     state_modes = ['both', 'user_only']
     state_results = [results[0], score_dialogue(TURNS, embedder, IGConfig(state_roles='user_only'))]
     print('\nUser-turn gain by state_roles (user_relevance=none):')
@@ -42,8 +39,7 @@ def main():
     for both_turn, user_turn in zip(state_results[0].turns, state_results[1].turns):
         if both_turn.role == 'user':
             print(f'{both_turn.index:<8}{both_turn.ig:12.4f} | {user_turn.ig:12.4f}')
-    print('User share: ' + ' | '.join(
-        f'{mode}={result.user_share:.3f}' for mode, result in zip(state_modes, state_results)))
+
 
 
 if __name__ == '__main__':

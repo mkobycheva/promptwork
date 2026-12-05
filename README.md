@@ -48,10 +48,12 @@ turns = [
     {"role": "assistant", "content": "The fictional planet has two small moons."},
 ]
 result = score_dialogue(turns, HashingEmbedder(), IGConfig())
-print(result.total, result.by_role(), result.user_share)
+for turn in result.turns:
+    print(turn.index, turn.role, turn.ig)  # IG for this turn, in nats
 ```
 
-The top-level Gaussian API remains available. Its implementation is now under
+Gaussian results contain only turn index, role and IG; dialogue totals, role
+shares and chunk diagnostics are no longer returned. The implementation is under
 `promptwork.gaussian`; observer-UIG lives in `promptwork.observer`.
 
 ## Prepared data and real scoring
@@ -74,6 +76,8 @@ annotated conversations; `wildfeedback-curated` uses the paper's curated
 See the [pilot instructions](docs/COMBINED_PILOT.md) for a complete scoring command.
 
 `turns.csv` has shared conversation/message keys and numeric axis columns.
+The Gaussian runner writes only this score table, without separate dialogue
+scores, chunk statistics or cumulative gains.
 Observer outputs contain only UIG, without automatic labels or auxiliary
 diagnostics. The initial user turn has an empty UIG. Figures (`axes.png` and
 `three_axes.png`) are plain numeric scatter plots without category thresholds.

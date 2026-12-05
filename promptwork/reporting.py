@@ -114,10 +114,9 @@ TURN_COLUMNS = ['conversation_id','source','language','msg_index','user_turn_no'
 def write_turns(run_dir, rows):
     """Common numeric-only user-turn table; axis-specific files remain auditable."""
     rows = list(rows)
-    extras = sorted({key for row in rows for key in row if key not in TURN_COLUMNS})
     temporary = Path(run_dir) / 'turns.tmp'
     with temporary.open('w',newline='',encoding='utf-8') as stream:
-        writer = csv.DictWriter(stream,fieldnames=TURN_COLUMNS+extras)
+        writer = csv.DictWriter(stream,fieldnames=TURN_COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
     temporary.replace(Path(run_dir)/'turns.csv')
@@ -144,8 +143,6 @@ def summarize(root):
         if not path.exists():
             path = folder/'combined_turns.csv'
         if not path.exists():
-            path = folder/'wildchat_turns.csv'
-        if not path.exists():
             lines += ['No turn table.','']
             continue
         groups = defaultdict(list)
@@ -157,7 +154,7 @@ def summarize(root):
             n = len({r.get('conversation_id',r.get('conversation')) for r in rows})
             lines += [f'{source} / {language} / {config}: {n} conversations; {len(rows)} user turns.','',
                       '| Metric | n | Mean | Median |','|---|---:|---:|---:|']
-            for key in ('sem_bits','UIG_bits','ig',*HS_COLUMNS):
+            for key in ('sem_bits','UIG_bits',*HS_COLUMNS):
                 values = [(1. if r[key]=='True' else 0. if r[key]=='False' else float(r[key]))
                           for r in rows if r.get(key) not in (None,'')]
                 if values:

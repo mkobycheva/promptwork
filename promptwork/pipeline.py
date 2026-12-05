@@ -402,23 +402,12 @@ def score_without_observer(args, out_dir, manifest):
     manifest['embedding_norms'] = embedder.stats()
     print(f'Scored {len(conversations)} conversations; {len(canonical)} user turns; {len(rows)} hindsight interactions.')
 
-from collections import Counter, defaultdict
-import csv
-import subprocess
-from .loaders.schema import to_disk
-from .loaders.selection import select_rows, select_dialogues as select_conversations
+from collections import defaultdict
+from .loaders.selection import select_dialogues as select_conversations
 
 CONFIGS = {f'{state}|{relevance}':IGConfig(state_roles=state,user_relevance=relevance)
            for state in ('both','user_only') for relevance in ('none','first_user','previous_assistant')}
 CONFIGS['assistant_only|paper'] = IGConfig(state_roles='assistant_only',keep_short_turns=False)
-def version(name):
-    from importlib import metadata
-    try:
-        return metadata.version(name)
-    except metadata.PackageNotFoundError:
-        return None
-
-
 class CachingEmbedder:
     def __init__(self, base):
         self.base, self.cache = base, {}
@@ -428,14 +417,6 @@ class CachingEmbedder:
         if missing:
             self.cache.update(zip(missing, self.base.embed(missing)))
         return np.stack([self.cache[text] for text in texts])
-
-
-def select_gaussian_dialogues(path, languages='all', n_per_language=25, top_languages=5,
-                     seed=42, min_turns=4, max_turns=20):
-    """Legacy return shape for the Gaussian runner and existing callers."""
-    rows, used = select_conversations(path, languages, n_per_language, top_languages,
-                                      seed, min_turns, max_turns)
-    return [to_disk(row) for row in rows], used
 
 
 def gaussian_main(argv=None):
@@ -470,13 +451,14 @@ def gaussian_main(argv=None):
     if args.toy:
         print('WARNING: HashingEmbedder results are TOY-ONLY and not semantically meaningful.')
         rows = [{'conversation_hash': row['id'], 'language': row['language'],
-                 'turns': row['turns']} for row in load_fixtures() if 'candidates' not in row]
+                 'source': 'fixture', 'turns': row['turns']} for row in load_fixtures() if 'candidates' not in row]
         input_path = run_dir / 'toy_input.jsonl'
         input_path.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows), encoding='utf-8')
     else:
         input_path = Path(args.input)
-    selected, languages = select_gaussian_dialogues(input_path, args.languages, args.n_per_language,
-                                            args.top_languages, args.seed, args.min_turns, args.max_turns)
+    selected, languages = select_conversations(input_path, args.languages, args.n_per_language,
+                                                args.top_languages, args.seed, args.min_turns, args.max_turns)
+    selected = list(selected)
     print(f'Selected {len(selected)} dialogues; languages: {languages}')
     snapshot_commit = None
     embedder = None
@@ -491,53 +473,30 @@ def gaussian_main(argv=None):
                                  max_seq_length=args.max_seq_length)
         embedder = CachingEmbedder(base)
     (run_dir / 'selected_hashes.txt').write_text(
-        ''.join(f'{row["conversation_hash"]}\t{row["language"]}\n' for row in selected), encoding='utf-8')
+        ''.join(f'{row["id"]}\t{row["language"]}\n' for row in selected), encoding='utf-8')
     canonical = []
-    summary = defaultdict(lambda: {'count': 0, 'total': 0.0, 'user_ig': 0.0, 'user_chunks': 0, 'silenced': 0})
+    summary = defaultdict(list)
     norm_count, norm_sum, norm_min, norm_max = 0, 0.0, None, None
-    with (run_dir / 'wildchat_scores.csv').open('w', newline='', encoding='utf-8') as df, \
-         (run_dir / 'wildchat_turns.csv').open('w', newline='', encoding='utf-8') as tf:
-        dialogue_writer, turn_writer = csv.writer(df), csv.writer(tf)
-        dialogue_writer.writerow(['conversation_id', 'language', 'n_turns', 'config', 'total', 'user_ig',
-                                   'assistant_ig', 'user_share', 'n_user_turns', 'n_assistant_turns'])
-        turn_writer.writerow(['conversation_id', 'language', 'config', 'turn_index', 'role', 'n_chunks',
-                              'n_active_chunks', 'mean_weight', 'ig', 'cumulative_ig', 'text_prefix'])
-        for row in selected:
-            conv_id, language, turns = row['conversation_hash'], row['language'], row['turns']
-            counts = Counter(turn['role'] for turn in turns)
-            for name, config in CONFIGS.items():
-                result = score_dialogue(turns, embedder, config)
-                by = result.by_role()
-                dialogue_writer.writerow([conv_id, language, len(turns), name, f'{result.total:.4f}',
-                                          f'{by["user"]:.4f}', f'{by["assistant"]:.4f}', f'{result.user_share:.4f}',
-                                          counts['user'], counts['assistant']])
-                stats = summary[language, name]
-                stats['count'] += 1
-                stats['total'] += result.total
-                stats['user_ig'] += by['user']
-                for turn in result.turns:
-                    prefix = '' if args.no_text else turns[turn.index]['content'][:80].replace('\n', ' ').replace('\r', ' ')
-                    weight = sum(turn.weights) / turn.n_chunks if turn.n_chunks else 0.0
-                    turn_writer.writerow([conv_id, language, name, turn.index, turn.role, turn.n_chunks,
-                                          turn.n_active_chunks, f'{weight:.4f}', f'{turn.ig:.4f}',
-                                          f'{turn.cumulative_ig:.4f}', prefix])
-                    if turn.role == 'user':
-                        canonical.append({'conversation_id':conv_id,'source':row.get('source','fixture' if args.toy else 'wildchat'),
-                            'language':language,'msg_index':turn.index,
-                            'user_turn_no':sum(t['role']=='user' for t in turns[:turn.index+1]),
-                            'config':name,'sem_bits':turn.ig / np.log(2),
-                            'n_chunks':turn.n_chunks,'n_active_chunks':turn.n_active_chunks,
-                            'mean_weight':weight,'ig_nats':turn.ig,'cumulative_ig_nats':turn.cumulative_ig})
-                    if turn.role == 'user' and turn.n_chunks:
-                        stats['user_chunks'] += 1
-                        stats['silenced'] += turn.n_active_chunks == 0
-            for vec in embedder.cache.values():
-                norm = float(np.linalg.norm(vec))
-                norm_count += 1
-                norm_sum += norm
-                norm_min = norm if norm_min is None else min(norm_min, norm)
-                norm_max = norm if norm_max is None else max(norm_max, norm)
-            embedder.cache.clear()
+    for row in selected:
+        conv_id, language, turns = row['id'], row['language'], row['turns']
+        for name, config in CONFIGS.items():
+            user_no = 0
+            for turn in score_dialogue(turns, embedder, config).turns:
+                if turn.role != 'user':
+                    continue
+                user_no += 1
+                bits = turn.ig / np.log(2)
+                canonical.append({'conversation_id':conv_id,'source':row['source'],
+                    'language':language,'msg_index':turn.index,'user_turn_no':user_no,
+                    'config':name,'sem_bits':bits})
+                summary[language, name].append(bits)
+        for vec in embedder.cache.values():
+            norm = float(np.linalg.norm(vec))
+            norm_count += 1
+            norm_sum += norm
+            norm_min = norm if norm_min is None else min(norm_min, norm)
+            norm_max = norm if norm_max is None else max(norm_max, norm)
+        embedder.cache.clear()
     norms = {'count': norm_count, 'min': norm_min, 'mean': norm_sum / norm_count if norm_count else None, 'max': norm_max}
     if norm_count:
         print(f'Embedding norms: min={norm_min:.3f} mean={norms["mean"]:.3f} max={norm_max:.3f}')
@@ -545,22 +504,13 @@ def gaussian_main(argv=None):
         print('Embedding norms: no evidence embedded')
     print('Summary by language and config (no pooled average):')
     for language in languages:
-        for name, config in CONFIGS.items():
-            stats = summary[language, name]
-            if not stats['count']:
-                print(f'{language} | {name}: no dialogues scored')
-                continue
-            line = (f'{language} | {name}: mean total={stats["total"] / stats["count"]:.4f} '
-                    f'mean user_ig={stats["user_ig"] / stats["count"]:.4f}')
-            if config.user_relevance != 'none':
-                line += (f' silenced user share={stats["silenced"] / stats["user_chunks"]:.4f}'
-                         if stats['user_chunks'] else ' silenced user share=n/a')
-            print(line)
-    try:
-        commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).resolve().parents[1],
-                                capture_output=True, text=True, check=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        commit = None
+        for name in CONFIGS:
+            values = summary[language, name]
+            if values:
+                print(f'{language} | {name}: mean sem_bits={np.mean(values):.4f} '
+                      f'median sem_bits={np.median(values):.4f}')
+            else:
+                print(f'{language} | {name}: no user turns scored')
     write_turns(run_dir,canonical)
     manifest = {'parameters':vars(args),'status':'completed','axes':['gaussian'],'wall_seconds':time.monotonic()-started,'input_path': str(input_path.resolve()), 'input_sha256': sha256_file(input_path),
                 'languages_used': languages, 'n_per_language': args.n_per_language, 'seed': args.seed,
@@ -569,10 +519,10 @@ def gaussian_main(argv=None):
                 'model_name': 'HashingEmbedder' if args.toy else args.model,
                 'max_seq_length': args.max_seq_length, 'embed_batch_size':args.embed_batch_size, 'model_snapshot_commit': snapshot_commit,
                 'configs': {name: asdict(config) for name, config in CONFIGS.items()},
-                'versions': {name: version(name) for name in ['numpy', 'sentence_transformers', 'torch', 'promptwork']},
-                'promptwork_git_commit': commit, 'embedding_norms': norms,
+                'versions': versions(),
+                'source': source_provenance(), 'embedding_norms': norms,
                 'no_text': args.no_text, 'toy': args.toy,
                 'utc_timestamp': datetime.now(timezone.utc).isoformat()}
-    (run_dir / 'run_manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    write_json(run_dir / 'run_manifest.json', manifest)
     print(f'Wrote run artifacts to {run_dir}')
 
