@@ -34,7 +34,8 @@ def test_axis_subsets_share_numeric_turn_schema(tmp_path,axes):
     if 'forward' in axes:
         assert all(not row['forward_bits_per_token'] for row in rows if row['user_turn_no']=='1')
     main(['summarize',str(out)])
-    assert (out/'SUMMARY.md').is_file()
+    assert (out/'report.html').is_file()
+    assert not (out/'SUMMARY.md').exists()
 
 
 @pytest.mark.parametrize('axes',['information-gain','hindsight','information-gain,forward'])

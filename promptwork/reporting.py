@@ -1,15 +1,13 @@
 """Write numeric axis tables, manifests and summaries; never load a model.
 
 Usage: python -m promptwork summarize RUN_DIRECTORY
-No text, token strings, conversation IDs or instantiated prompts are copied.
+HTML reports contain private dialogue text and must remain local; stdout is text-free.
 """
 import argparse
-from collections import defaultdict
 import csv
 import json
 import math
 from pathlib import Path
-import statistics
 import numpy as np
 
 import hashlib
@@ -110,49 +108,97 @@ def write_turns(run_dir, rows):
     temporary.replace(Path(run_dir)/'turns.csv')
 
 
-def summarize(root):
-    """Summarize any run or tree of runs without rendering text-bearing columns."""
-    root = Path(root)
-    if not root.is_dir():
-        raise ValueError('Run directory not found')
-    lines = ['# Run summary','','Numeric metrics only; no conversation text.','']
-    for manifest_path in sorted(root.rglob('run_manifest.json')):
-        folder = manifest_path.parent
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-        lines += [f'## {folder.relative_to(root)}','',
-                  f"Status: {manifest.get('status','completed')}; wall seconds: {manifest.get('wall_seconds','unavailable')}.",'']
-        outcome = manifest.get('preflight')
-        if outcome is not None:
-            label = 'PASSED' if outcome.get('passed') is True else 'FAILED'
-            difference = outcome.get('max_abs_difference')
-            value = f'{difference:.8g}' if isinstance(difference, (int, float)) and math.isfinite(difference) else 'unavailable'
-            lines += [f'Preflight: {label}; max abs difference (batched vs one-by-one): {value}.', '']
-        path = folder/'turns.csv'
-        if not path.exists():
-            path = folder/'combined_turns.csv'
-        if not path.exists():
-            lines += ['No turn table.','']
-            continue
-        groups = defaultdict(list)
+def report_data(folder):
+    """Join scores to original message indices; missing scores stay unavailable."""
+    from .loaders.reader import read_jsonl
+    manifest=json.loads((folder/'run_manifest.json').read_text(encoding='utf-8'))
+    groups={}
+    path=folder/'turns.csv'
+    if path.exists():
         with path.open(newline='',encoding='utf-8') as stream:
             for row in csv.DictReader(stream):
-                if row.get('role','user') == 'user':
-                    groups[row.get('source','unspecified'),row.get('language','unspecified'),row.get('config','default')].append(row)
-        for (source,language,config), rows in sorted(groups.items()):
-            n = len({r.get('conversation_id',r.get('conversation')) for r in rows})
-            lines += [f'{source} / {language} / {config}: {n} conversations; {len(rows)} user turns.','',
-                      '| Metric | n | Mean | Median |','|---|---:|---:|---:|']
-            for key in SCORE_COLUMNS:
-                values = [(1. if r[key]=='True' else 0. if r[key]=='False' else float(r[key]))
-                          for r in rows if r.get(key) not in (None,'')]
-                if values:
-                    lines.append(f'| {key} | {len(values)} | {statistics.mean(values):.6f} | {statistics.median(values):.6f} |')
-        if manifest.get('error') or manifest.get('error_type'):
-            error = manifest.get('error',{})
-            lines += ['', 'Failure type: '+str(error.get('type',manifest.get('error_type','unknown')))]
-        lines += ['']
-    (root/'SUMMARY.md').write_text('\n'.join(lines)+'\n',encoding='utf-8')
-    print('Numeric run summary written.')
+                key=(row['conversation_id'],row.get('config','default'))
+                group=groups.setdefault(key,{'id':key[0],'config':key[1],'rows':[],
+                    'language':row.get('language',''),'source':row.get('source','')})
+                row['msg_index']=int(row['msg_index'])
+                row['user_turn_no']=int(row['user_turn_no'])
+                for column in SCORE_COLUMNS:
+                    value=float(row[column]) if row.get(column) not in (None,'') else None
+                    if value is not None and not math.isfinite(value):
+                        raise ValueError('Report requires finite numeric scores')
+                    row[column]=value
+                if any(r['msg_index']==row['msg_index'] for r in group['rows']):
+                    raise ValueError('Duplicate message/config score row')
+                group['rows'].append(row)
+    wanted={key[0] for key in groups}
+    records={}
+    selected=folder/'selected_dialogues.jsonl'
+    if selected.exists():
+        records={c['id']:c for c in read_jsonl(selected) if c['id'] in wanted}
+    info=manifest.get('input',{})
+    original=info.get('path') or manifest.get('input_path')
+    expected=info.get('sha256') or manifest.get('input_sha256')
+    notices=[]
+    # Earlier selected-dialogue exports omitted meta. Recover it only from the
+    # checksum-verified original, never from ids or a different file version.
+    if original and expected:
+        original=Path(original)
+        if original.is_file() and sha256_file(original)==expected:
+            for record in read_jsonl(original):
+                if record['id'] not in wanted:continue
+                saved=records.get(record['id'])
+                if saved and saved['turns']!=record['turns']:
+                    raise ValueError('Report input messages differ from the selected snapshot')
+                records[record['id']]=record
+        else:
+            notices.append('Original input unavailable or changed; only saved selected-dialogue text/metadata is used.')
+    for group in groups.values():
+        group['rows'].sort(key=lambda r:r['msg_index'])
+        record=records.get(group['id'])
+        if record:
+            for row in group['rows']:
+                i=row['msg_index']
+                if i<0 or i>=len(record['turns']) or record['turns'][i]['role']!='user':
+                    raise ValueError('Score index does not match a user message')
+                if sum(m['role']=='user' for m in record['turns'][:i+1])!=row['user_turn_no']:
+                    raise ValueError('User turn numbering differs from the saved dialogue')
+            group['messages']=record['turns']
+            group['meta']=record.get('meta',{})
+        else:
+            group['messages']=[]
+            group['meta']={}
+        group['totals']={}
+        for column in SCORE_COLUMNS:
+            values=[r[column] for r in group['rows'] if r[column] is not None]
+            users=sum(m['role']=='user' for m in group['messages']) if record else len(group['rows'])
+            expected_count=users if column=='information_gain_bits' else max(0,users-1)
+            group['totals'][column]={'sum':math.fsum(values) if values else None,
+                                     'n':len(values),'expected':expected_count}
+    return {'status':manifest.get('status','unknown'),'axes':manifest.get('axes',manifest.get('parameters',{}).get('axes',[])),
+            'wall_seconds':manifest.get('wall_seconds'),
+            'preflight':manifest.get('preflight'),'models':manifest.get('models',{}),
+            'parameters':manifest.get('parameters',{}),'versions':manifest.get('versions',{}),
+            'token_policy':manifest.get('token_policy',{}),'ig_config':manifest.get('ig_config',{}),
+            'error_type':manifest.get('error',{}).get('type') or manifest.get('error_type'),
+            'notices':notices,'dialogues':list(groups.values())}
+
+
+def summarize(root):
+    """Write one self-contained, offline HTML review; preserve historical Markdown."""
+    from importlib.resources import files
+    root=Path(root)
+    if not root.is_dir():raise ValueError('Run directory not found')
+    runs=[]
+    for manifest in sorted(root.rglob('run_manifest.json')):
+        run=report_data(manifest.parent)
+        run['name']=str(manifest.parent.relative_to(root))
+        runs.append(run)
+    if not runs:raise ValueError('No run manifests found')
+    payload=json.dumps({'runs':runs,'columns':SCORE_COLUMNS},ensure_ascii=False,allow_nan=False)
+    payload=payload.replace('&',r'\u0026').replace('<',r'\u003c').replace('>',r'\u003e')
+    template=files('promptwork').joinpath('report_template.html').read_text(encoding='utf-8')
+    (root/'report.html').write_text(template.replace('__REPORT_DATA__',payload),encoding='utf-8')
+    print('Local HTML report written. It contains dialogue text; keep it private.')
 
 
 def main(argv=None):

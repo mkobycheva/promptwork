@@ -15,7 +15,7 @@ from promptwork.token_scoring import summarize_advantages
 from promptwork.hindsight import HINDSIGHT_TEMPLATE, prepare, score_interactions, hindsight_messages
 from promptwork.token_scoring import (FakeBackend, FakeTokenizer, prompt_ids, response_ids,
                                       batched_logprobs, preflight, SkipScoring)
-from promptwork import pipeline
+from promptwork import pipeline, reporting
 from promptwork.__main__ import main
 from promptwork.reporting import TURN_COLUMNS
 from promptwork.loaders.selection import select_dialogues
@@ -174,21 +174,15 @@ def test_cached_tokenizer_response_alignment():
     assert p.response == expected and p.response[-1] == tok.eos_token_id
 
 
-def load_summarizer():
-    path = Path(__file__).resolve().parents[1] / 'promptwork/reporting.py'
-    spec = importlib.util.spec_from_file_location('summarize_sdpo_test', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_summary_displays_failed_preflight(tmp_path):
     out=tmp_path/'main_wildchat';out.mkdir()
     (out/'run_manifest.json').write_text(json.dumps({'status':'failed',
         'preflight':{'passed':False,'max_abs_difference':.5},'wall_seconds':1}))
-    load_summarizer().summarize(tmp_path)
-    text=(tmp_path/'SUMMARY.md').read_text()
-    assert 'Preflight: FAILED' in text and 'one-by-one): 0.5' in text
+    reporting.summarize(tmp_path)
+    text=(tmp_path/'report.html').read_text()
+    import re
+    payload=json.loads(re.search(r'id="report-data">(.*?)</script>',text,re.S).group(1))
+    assert payload['runs'][0]['preflight']=={'passed':False,'max_abs_difference':.5}
 
 
 def test_only_actual_followup_passes_are_scored_and_output_is_deterministic():
@@ -220,7 +214,7 @@ def test_removed_flags_are_rejected_without_creating_run_directory(tmp_path,flag
 @pytest.mark.parametrize('x,y,expected', [([1,2,3,4],[4,1,3,2],-.4),
                                          ([1,1,2],[1,2,3],math.sqrt(3)/2)])
 def test_shared_numpy_spearman_hand_computed(x,y,expected):
-    correlation = load_summarizer().rank_correlation
+    correlation = reporting.rank_correlation
     assert correlation(x,y) == pytest.approx(expected)
     assert correlation([1,1],[1,2]) is None
     assert correlation([1],[2]) is None
@@ -262,9 +256,9 @@ def test_hindsight_only_uses_common_selection_schema_and_scores(tmp_path):
     assert (out/'turns.csv').read_bytes()==before
     with pytest.raises(FileExistsError):main(args)
     main(['summarize',str(out)])
-    text=(out/'SUMMARY.md').read_text()
-    assert 'Preflight: PASSED' in text and 'hindsight_bits_per_token' in text
-    assert all(word not in text for word in ('AZB','signal','c00'))
+    text=(out/'report.html').read_text()
+    assert 'hindsight_bits_per_token' in text and 'AZB' in text
+    assert 'signal' in text  # Dialogue text is intentionally present in the private HTML report.
 
 
 @pytest.mark.parametrize('raises',[False,True])

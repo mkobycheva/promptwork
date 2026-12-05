@@ -106,7 +106,7 @@ python -m promptwork score --axes information-gain,forward,hindsight \
 
 For neural scores, replace --toy with --real and provide --model /path/to/local/snapshot,
 --device, --dtype and --embed-batch-size as for any other input. Both models must
-already be cached. Run summarize on the resulting directory to write SUMMARY.md.
+already be cached. Run summarize on the resulting directory to write report.html.
 All model axes use the same CLI and selection defaults.
 Use --limit 48 --select all to score every synthetic variant. --resume checks the
 same parameters and input-file hash; there is no separate controls command.
@@ -116,6 +116,29 @@ record's meta alongside scenario_id and error_text. The shared correct final
 answer is scripted in all four variants: this tests metric behaviour against a
 common reference, not whether filler causes real models to correct themselves.
 The old localization runner and its 10/12 criterion report are retired.
+
+## Read results beside the dialogue
+
+```sh
+python -m promptwork summarize results/synthetic-qwen05-v1
+```
+
+Open report.html in that directory in a browser. It works offline without extra
+libraries: choose a dialogue in the list or click its labelled point on the
+rotatable 3D plot. Each user message shows all five scores and skip reasons;
+assistant replies remain visible for context. Raw source labels remain available in a collapsed section.
+
+Each dialogue has a table of summed user-turn scores. The 3D plot
+uses summed user Information Gain and sums of the Forward/Hindsight turn means;
+the chart uses absolute model scores and scales starting at zero. These unweighted sums are not a
+whole-dialogue log-likelihood or KL and depend on the number of scored turns.
+Missing values are not zero-filled. Partial sums use hollow points; dialogues
+without all three coordinates remain in the list, outside the plot.
+
+The report contains full private texts: keep it local. No new SUMMARY.md is
+written; existing Markdown summaries and score files are preserved. Models are
+not rerun. The report joins selected_dialogues.jsonl with turns.csv by id and
+msg_index; metadata from the original input is used only after checksum validation.
 
 ## Where things live
 

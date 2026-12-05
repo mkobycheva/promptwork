@@ -215,7 +215,7 @@ are removed; scripts/scorer_sanity.py remains a manual neural diagnostic.
 Null follow-ups, specificity, sum/threshold/NLL aggregates, the tau parameter and
 --dump-advantages have been removed from API, CLI and outputs. There are only two
 passes per interaction: base and actual follow-up. The common summarize command
-reports means/medians of the retained axis scores and preflight status. The
+writes a local HTML report of dialogue text, turn scores, sums and preflight status. The
 separate hindsight report, bootstrap and length/NLL diagnostics are removed.
 
 Reference: Kleine Buening et al., arXiv:2603.12273. We measure rather than train,
@@ -316,7 +316,25 @@ Runs have manifests, time and logs; use --resume to skip a completed matching ru
 A parameter or input-hash change refuses resume. Incomplete outputs are preserved:
 use a new directory. The former hindsight --force option is removed; use a new directory or a matching
 --resume.
-The shared summarize command reads existing numeric files; no neural model load.
+The shared summarize command writes report.html from existing results, with no
+neural model load. Its output is intentionally text-bearing and private; stdout
+remains text-free. Existing SUMMARY.md files are preserved and no new Markdown
+summary is generated.
+
+The standalone HTML embeds its data and uses Canvas for a rotatable/zoomable 3D
+plot with labelled dialogue points; it makes no network requests. Separate run/config groups are labelled individually, without pooling their scores. Click a point or list
+entry to show the complete conversation and five scores on each user message.
+Raw source labels remain available in a collapsed section.
+
+Dialogue coordinates are sums over available user-turn scores, including initial
+Gaussian IG. The plot uses absolute model scores with scales starting at zero.
+Summing per-turn mean token log-ratios is an unweighted descriptive aggregate,
+not a joint log-ratio, KL or a length-independent measure. Coverage excludes the
+initial task for model axes. Missing values stay unavailable; partial totals have
+hollow markers, and groups missing a coordinate are listed but not plotted.
+Text is rendered with textContent, the embedded JSON escapes HTML delimiters, and
+CSP blocks network access. Original-input metadata is recovered only when its
+checksum matches and the saved message texts agree. No score files are modified.
 Differences in timestamps, file paths, git/source metadata and added canonical
 files are expected after refactoring. Diagnostic columns, first-turn model scores
 and label-based figures are removed. Forward intentionally changes its formula;

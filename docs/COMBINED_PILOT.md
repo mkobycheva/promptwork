@@ -62,6 +62,10 @@ Compare only runs using the same current method/schema. Float32 joint runs perfo
 the shared token scorer preflight automatically; use --preflight to request it for
 other dtypes. No model is loaded by summarize or compare.
 
+The summarize command creates report.html: a local private dialogue viewer with
+per-turn scores, dialogue sums/coverage and a labelled interactive 3D plot. Open
+it directly in a browser. Existing SUMMARY.md files are left unchanged.
+
 Resume a completed matching run with --resume. Incomplete directories require a
 new run directory. Local notebooks should use turns.csv as their completion
 marker, rather than combined_turns.csv. The local notebook and dialogue viewer
