@@ -55,7 +55,8 @@ footer { text-align:center; color:var(--muted); padding:0 20px 24px; font-size:1
 <section class="card" aria-label="Файли та збереження">
 <div class="row">
 <label class="file-button">Обрати JSONL<input id="dataset-file" type="file" accept=".jsonl,application/jsonl,application/x-ndjson"></label>
-<label class="file-button">Відновити рішення<input id="decisions-file" type="file" accept=".json,application/json" disabled></label>
+<button id="restore">Відновити рішення</button>
+<input id="decisions-file" class="hidden" type="file" accept=".json,application/json">
 <button id="export" disabled>Експортувати рішення</button>
 <button id="hashes" disabled>Hashes включених</button>
 </div>
@@ -290,7 +291,7 @@ $('dataset-file').addEventListener('change',async event=>{
   const file=event.target.files[0]; if (!file) return;
   event.target.disabled=true;setBusy(true);++renderVersion;
   sourceFile=file;entries=[];current=null;records=new Map();$('workspace').classList.add('hidden');
-  for (const id of ['export','hashes','decisions-file']) $(id).disabled=true;
+  for (const id of ['export','hashes']) $(id).disabled=true;
   status('Індексація файлу…');
   try {
     const indexed=await indexFile(file,n=>status(`Індексація: ${Math.round(100*n/file.size)}%`));
@@ -303,7 +304,7 @@ $('dataset-file').addEventListener('change',async event=>{
     try { const raw=localStorage.getItem(storageKey());if(raw) applySaved(JSON.parse(raw)); } catch { /* explicit JSON import remains available */ }
     $('position').max=entries.length;$('total').textContent='/ '+entries.length;
     $('welcome').classList.add('hidden');$('workspace').classList.remove('hidden');
-    for (const id of ['export','hashes','decisions-file']) $(id).disabled=false;
+    for (const id of ['export','hashes']) $(id).disabled=false;
     await show();
   } catch (error) { status(error.message,true); }
   finally { event.target.disabled=false;if(!current) {setBusy(false);for(const id of ['include','exclude','later','clear','notes']) $(id).disabled=true;} }
@@ -338,6 +339,14 @@ $('pending').addEventListener('click',async()=>{
     if (!marked.has(order[i])) { cursor=i;await show();return; }
   }
   status('Усі діалоги позначено. Відкладені можна переглянути повторно; експортуй рішення.');
+});
+$('restore').addEventListener('click',()=>{
+  if (busy) { status('Зачекай, поки завершиться завантаження діалогу.');return; }
+  if (!sourceFile || !entries.length || $('export').disabled) {
+    status('Спочатку натисни «Обрати JSONL» і відкрий той самий датасет, для якого збережено рішення.');
+    return;
+  }
+  $('decisions-file').click();
 });
 $('decisions-file').addEventListener('change',async event=>{
   const file=event.target.files[0];if(!file || !source || busy) return;

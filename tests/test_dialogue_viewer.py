@@ -102,7 +102,7 @@ class Element {
   replaceChildren(){this.children=[];}
   scrollIntoView(){}
   remove(){}
-  click(){downloads.push({name:this.download,blob:blobs.get(this.href)});}
+  click(){this.clicked=true;if(this.download)downloads.push({name:this.download,blob:blobs.get(this.href)});}
 }
 const elements=new Map(),downloads=[],blobs=new Map(),saved=new Map();
 const document={getElementById(id){if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},
@@ -112,6 +112,9 @@ const URL={createObjectURL(blob){const key='blob:'+blobs.size;blobs.set(key,blob
 '''
     checks = r'''
 (async()=>{
+  elements.get('restore').listeners.click();
+  assert(elements.get('status').textContent.includes('Спочатку'));
+  assert(!elements.get('decisions-file').clicked);
   const dialogue=(id,text)=>({conversation_hash:id,language:'English',turns:[
     {role:'user',content:text},{role:'assistant',content:'invented answer'},
     {role:'user',content:'invented follow-up'},{role:'assistant',content:'second invented answer'}]});
@@ -146,6 +149,14 @@ const URL={createObjectURL(blob){const key='blob:'+blobs.size;blobs.set(key,blob
   assert.equal(records.get('a').decision,'pending');
   applySaved(exported);assert.equal(records.get('a').decision,'pending');
   const importInput=elements.get('decisions-file');
+  elements.get('restore').listeners.click();assert.equal(importInput.clicked,true);
+  records=new Map();
+  importInput.files=[new File([JSON.stringify(exported)],'decisions.json')];
+  await importInput.listeners.change({target:importInput});
+  assert.equal(records.get('a').decision,'include');
+  assert.equal(current.id,'b');
+  assert.equal(importInput.value,'');
+  cursor=0;await show();elements.get('clear').listeners.click();
   importInput.files=[new File([JSON.stringify({...exported,source:{...source,crc32:'wrong'}})],'bad.json')];
   await importInput.listeners.change({target:importInput});
   assert(elements.get('status').textContent.includes('іншому файлу'));
