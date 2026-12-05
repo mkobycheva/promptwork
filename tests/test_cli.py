@@ -16,12 +16,12 @@ def test_axis_subsets_share_numeric_turn_schema(tmp_path,axes):
     with (out/'turns.csv').open() as stream:
         reader=csv.DictReader(stream)
         assert {'conversation_id','source','language','msg_index','user_turn_no',
-                'information_gain_bits','forward_bits','hindsight_abs_bits_per_token'} <= set(reader.fieldnames)
+                'information_gain_bits','forward_bits_per_token','hindsight_abs_bits_per_token'} <= set(reader.fieldnames)
         rows=list(reader)
     assert rows and all(int(r['user_turn_no'])>=1 and int(r['msg_index'])>=0 for r in rows)
     assert all('user_text' not in row and 'text_prefix' not in row for row in rows)
     if 'information-gain' not in axes:assert all(not row['information_gain_bits'] for row in rows)
-    if 'forward' not in axes:assert all(not row['forward_bits'] for row in rows)
+    if 'forward' not in axes:assert all(not row['forward_bits_per_token'] for row in rows)
     if 'hindsight' in axes:
         assert any(row['hindsight_abs_bits_per_token'] for row in rows)
         assert all(not row['hindsight_abs_bits_per_token'] for row in rows if row['user_turn_no']=='1')
@@ -32,7 +32,7 @@ def test_axis_subsets_share_numeric_turn_schema(tmp_path,axes):
                'model_misinfo_event','max_sim_prev_user','H_before','IGT_user_bits'}
     assert not removed.intersection(reader.fieldnames)
     if 'forward' in axes:
-        assert all(not row['forward_bits'] for row in rows if row['user_turn_no']=='1')
+        assert all(not row['forward_bits_per_token'] for row in rows if row['user_turn_no']=='1')
     main(['summarize',str(out)])
     assert (out/'SUMMARY.md').is_file()
 
@@ -60,22 +60,6 @@ def test_dispatch_preparation_and_controls_without_loading(monkeypatch):
     main(['prepare','wildchat','--shards','0','--yes'])
     main(['controls','--model','/local/model'])
     assert calls==[('prepare',['--shards','0','--yes']),('controls',['--model','/local/model'])]
-
-
-def test_forward_hindsight_does_not_require_an_embedding_model(monkeypatch,tmp_path):
-    from promptwork import pipeline
-    from promptwork.forward import KeywordForwardScorer
-    monkeypatch.setattr(pipeline,'real_models',lambda args:(None,KeywordForwardScorer(),
-        {'embedder':None,'forward':{'device':'cpu','snapshot_path':'/synthetic/local'},'cuda_device':None}))
-    original=pipeline.hindsight_for_judged
-    monkeypatch.setattr(pipeline,'hindsight_for_judged',lambda convs,obs,real:
-                        original(convs,obs,False))
-    out=tmp_path/'run'
-    main(['score','--axes','forward,hindsight','--real','--no-text','--run-dir',str(out)])
-    manifest=json.loads((out/'run_manifest.json').read_text())
-    assert manifest['status']=='completed' and manifest['embedding_norms'] is None
-    assert manifest['hindsight']['runtime']['embedding_model_path'] is None
-    assert manifest['hindsight']['runtime']['model_path']=='/synthetic/local'
 
 
 def test_relative_inputs_resolve_against_working_directory(monkeypatch,tmp_path):

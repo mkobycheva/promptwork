@@ -6,7 +6,7 @@ import sys
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__, usage='python -m promptwork COMMAND [flags]')
-    parser.add_argument('command', choices=('prepare','score','controls','summarize','check-forward','compare'))
+    parser.add_argument('command', choices=('prepare','score','controls','summarize','compare'))
     if not argv or argv[0] in ('-h','--help'):
         parser.print_help()
         return 0
@@ -50,9 +50,6 @@ def main(argv=None):
     if command == 'summarize':
         from .reporting import main as summarize
         return summarize(rest)
-    if command == 'check-forward':
-        from .forward import check_cache
-        return check_cache(rest)
     if command == 'compare':
         from .reporting import compare_main
         return compare_main(rest)

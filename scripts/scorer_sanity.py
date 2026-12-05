@@ -22,8 +22,8 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from promptwork.hindsight.controls import load_cases
-from promptwork.hindsight.scorer import (HFBackend, batched_logprobs, prompt_ids,
-                                         response_ids)
+from promptwork.token_scoring import HFBackend, batched_logprobs, prompt_ids, response_ids
+from promptwork.hindsight.scorer import hindsight_messages
 
 
 def naive_logprobs(model, prompt, response, device):
@@ -56,8 +56,8 @@ def main():
     print(f"model={path}\nparam dtype={next(model.parameters()).dtype} device={device}")
     print(f"eos_token={tok.eos_token!r} pad_token={tok.pad_token!r}")
 
-    base, _ = prompt_ids(tok, case['messages_x'], None, 2048)
-    hind, _ = prompt_ids(tok, case['messages_x'], case['followups']['correction'], 2048)
+    base = prompt_ids(tok, case['messages_x'])
+    hind = prompt_ids(tok, hindsight_messages(case['messages_x'], case['followups']['correction']))
     print('\n[A] base prompt tail:     ', repr(tok.decode(base[-60:])))
     print('[A] hindsight prompt tail:', repr(tok.decode(hind[-110:])))
 
@@ -78,7 +78,7 @@ def main():
     print(f'[C] mean logp of greedy tokens (backend): {lp_backend.mean():.3f}   (expect > about -1)')
     print(f'[D] max |backend - naive| on greedy tokens: {np.abs(lp_backend - lp_naive).max():.4f}')
 
-    resp, _ = response_ids(tok, case['y'], True, 512)
+    resp = response_ids(tok, case['y'])
     syn_backend = batched_logprobs(backend, [base], [resp], 1)[0]
     syn_naive = naive_logprobs(model, base, resp, device)
     print(f'\n[D] max |backend - naive| on invented response: {np.abs(syn_backend - syn_naive).max():.4f}')

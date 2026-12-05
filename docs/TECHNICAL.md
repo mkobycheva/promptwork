@@ -16,12 +16,12 @@ promptwork/
     core.py               Woodbury update and slow test oracle
     scoring.py            IGConfig and dialogue-level scoring
     segment.py            evidence segmentation
-  forward.py             candidates, forwards, formulas and turn analysis
+  forward.py              final-reference interaction extraction and prompts
+  token_scoring.py         shared token backend, paired scoring, limits and preflight
   hindsight/
     __init__.py
-    interactions.py       x/y/o extraction, indices, null pairing
-    scorer.py             fixed template, token preparation, backends, preflight
-    metrics.py            advantage aggregates
+    interactions.py       x/y/o extraction, indices and shared K-message window
+    scorer.py             fixed hindsight template and shared-scorer adapter
     cli.py                internal standalone argument/output handling
     controls.py           invented positive control
     controls.json         twelve cases, unchanged
@@ -55,7 +55,6 @@ python -m promptwork score --axes hindsight --help
 python -m promptwork controls --help
 python -m promptwork summarize --help
 python -m promptwork compare --help
-python -m promptwork check-forward --help
 ```
 
 The dispatcher imports the requested command lazily. `hindsight/cli.py` contains
@@ -121,38 +120,32 @@ it has no semantic validity.
 
 ## Forward Influence
 
-The CLI axis is forward and its implementation is forward.py. This naming step
-preserves the candidate-relative UIG formula. Its column is temporarily
-forward_bits, not bits per token. Removing candidate softmax and moving averaging
-to the token log-ratios is a separate subsequent change.
+For a user follow-up o, let H be the fixed history before it, including the
+preceding assistant reply. R is the full last nonempty assistant reply in the
+conversation. Both passes append the unchanged final-answer probe:
+"Based only on the conversation above, what is the correct final answer? Reply
+with the answer only." The probe is context, not a candidate list.
 
-The forward scores candidate answers after each conversation prefix, then applies
-softmax with the configured temperature. UIG = log2 P_after(z*) - log2 P_before(z*).
-The public analyze() result is a DataFrame with only turn (1-based user count)
-and forward_bits. The first user message defines the task and receives an empty UIG.
-Subsequent user gains retain the existing formula and normalization. Only the two
-prefixes around each scored user message are evaluated; assistant-after-user
-prefixes and their former diagnostics are no longer scored or exported.
-Automatic labels, category thresholds, entropy/KL/JS, repetition and
-repair/corruption outputs have been removed from the API and pipeline.
+```text
+A_forward,j = log p_theta(R_j | H, o, probe, R_<j)
+            - log p_theta(R_j | H, probe, R_<j)
+forward_bits_per_token     = mean_j(A_forward,j) / ln(2)
+forward_abs_bits_per_token = mean_j(abs(A_forward,j)) / ln(2)
+```
 
-There is one candidate builder: distinct nonempty assistant-answer prefixes,
-default 300 characters. z* indexes the actual last nonempty assistant answer,
-including when it repeats an earlier candidate (A,B,A -> reference A). Fixtures
-use their explicit candidates/gold reference. A final logged reply is a proxy,
-not independent factual ground truth. Conversations without two candidates are
-ineligible for forward scoring.
+There are no alternative candidates, candidate softmax, temperature, 300-character
+prefix cap, or sum/mean switch. Vocabulary log-softmax is still required to read
+individual token probabilities. Averaging happens after the per-token difference.
+The full reference is used even when the final reply repeats an earlier reply;
+fixtures use the same reference rule, not their legacy candidates/correct fields.
+A logged final reply is a proxy, not verified correctness or a task specification.
+It can be incomplete, answer a different sub-question, or already appear in the
+history for a trailing user follow-up. A task-summary target is a future experiment.
 
-HFForwardScorer uses the chat template with enable_thinking=False (TypeError fallback),
-a final probe, add_special_tokens=False and left truncation (default 3000 tokens).
-It caches the prompt, scores candidate tokens, and restores the cache by a negative
-removal count. Candidate log-probs use sum or mean normalization; the pipeline
-retains mean by default. Model weights use the requested dtype; logits are cast
-to float32 before log-softmax. Float32 preflight checks a full-forward oracle and
-candidate-order independence; other dtypes explicitly skip that check. Non-finite
-scores abort with the conversation id, without quoting dataset text.
-
-KeywordForwardScorer is an offline test double, not a neural substitute.
+The first user turn has no Forward value. Subsequent turns use the original
+message index and 1-based user-turn count. Forward history ends with an assistant;
+Hindsight history ends with the user prompt before that assistant's response.
+Both axes reuse history_window and the token scorer described below.
 
 ## Hindsight Influence
 
@@ -179,9 +172,8 @@ The first user and an assistant without follow-up have no hindsight value.
 The fixed neutral HINDSIGHT_TEMPLATE is unchanged. It is appended as an assistant
 message before the generation prompt, using enable_thinking=False with fallback.
 Response text is rstrip() plus EOS, tokenized separately without extra specials.
-Base and hindsight response IDs must match exactly. Prompt cap 2048 uses left
-truncation; response cap 512 keeps the prefix and can remove appended EOS. There
-is no ignore_first_k. Log-probs include every retained response token.
+The response is tokenized once and the identical IDs are supplied to both passes.
+There is no ignore_first_k. Log-probs include every response token and appended EOS.
 
 Backend logits are restricted to response prediction positions, with float32
 log-softmax and explicit mask-derived position_ids. Standalone batches default to
@@ -195,11 +187,35 @@ mean_abs_A = mean_j(abs(A_j))
 ```
 
 Signed mean_A preserves direction; mean_abs_A retains the magnitude of opposing
-token effects. Both average over all retained response tokens, including EOS when
-it is retained. The formulas, template and tokenization defaults are unchanged.
-score_interactions() returns a list of interaction keys and these four values;
-it no longer returns per-token arrays or auxiliary diagnostics. Tokenization
-counters remain internal to preparation while the length-policy refactor is pending.
+token effects. Both average over the complete response including EOS. The arithmetic and fixed
+hindsight template are unchanged. score_interactions() returns interaction keys,
+these four values (or None) and skip_reason; no per-token arrays are exported.
+
+### Shared token scorer and length policy
+
+Both directions use token_scoring.py: one lazy HFBackend, one loaded model and
+tokenizer, one response-only logit implementation and the same two aggregates.
+K=5 is chosen once per interaction, after removing empty history messages and
+before adding the follow-up or hindsight block. Drop leading assistants and
+require alternating history starting with a user. Neither pass is shortened again.
+Forward and Hindsight naturally end their histories at different message indices.
+
+Defaults are max_prompt_tokens=2048 and max_response_tokens=512, with append_eos=True
+in both CLIs. Limits include rendered chat-template tokens and EOS. If either
+prompt is too long, the full response is too long, or prompt plus response exceeds
+the declared model/tokenizer context capacity, skip the pair. No response prefix
+or independent left-truncated context is scored. The five numeric score columns
+are accompanied only by forward_skip_reason and hindsight_skip_reason. Reasons:
+initial_user_turn, not_selected, no_reference, invalid_history, empty_response,
+empty_prompt, prompt_limit, response_limit or model_context_limit. These are
+operational explanations, not annotation labels or extra metrics.
+
+Low-level response_ids supports the existing manual diagnostic's EOS argument;
+the two scoring CLIs always append EOS. Float32 joint runs automatically perform
+the shared batched-versus-single preflight; --preflight explicitly requests it in
+other modes. Failures stop the run. Non-finite token log-probabilities abort and
+identify the conversation. The old cache-based scorer and check-forward command
+are removed; scripts/scorer_sanity.py remains a manual neural diagnostic.
 
 Null follow-ups, specificity, sum/threshold/NLL aggregates, the tau parameter and
 --dump-advantages have been removed from API, CLI and outputs. There are only two
@@ -232,18 +248,17 @@ the chosen set; numeric values depend on model/dtype/hardware/library versions.
 Gaussian-only keeps seven configs: both/user_only x none/first_user/
 previous_assistant, plus assistant_only with keep_short_turns=False. Defaults:
 25 per language, top 5 languages, seed 42, 4–20 messages. Standalone hindsight uses
-the same base selection defaults. Joint/forward runs preserve candidate-eligible
-selection, limit=200, seed=0, select=random, screen_top=20; fixtures judge all four
-candidate scenarios. Joint runs use one IGConfig, default both/none. Explicitly
-record flags when comparing runs: identical CLI names do not remove eligibility
-or legacy default differences across standalone paths.
+the same base selection defaults. Joint runs default to limit=200, seed=0,
+select=random, screen_top=20; toy fixtures use all seven packaged conversations.
+All model axes use language/message eligibility and the shared sorted-hash seeded
+sampler, without a candidate eligibility filter. This can change selected hashes
+relative to older candidate-based runs even with the same seed.
 
-With Gaussian+forward, Gaussian scores every selected conversation. all/random/top
-chooses forward-judged conversations; top ranks the sum of user information_gain_bits excluding
-the first user. Hindsight runs only on those judged conversations, sharing the
-forward's exact loaded model/tokenizer. Gaussian+hindsight without forward scores
-the selected set directly, without candidate eligibility or forward screening.
-To compare all three axes on the same turns, use a joint run.
+Gaussian scores all selected conversations. all/random/top then chooses the pool
+for both Forward and Hindsight; top uses summed non-first user Information Gain.
+One turns.csv contains every selected user turn. Model scores outside the evaluated
+pool stay empty with not_selected. Both model axes share the same model and pool;
+missing valid histories or oversized targets can still cause per-axis skips.
 
 Pinned preparation:
 
@@ -284,45 +299,41 @@ not aliases. The model snapshots and numerical defaults have not changed.
 
 All scoring commands write numeric-only turns.csv with conversation_id, source,
 language, msg_index, user_turn_no, config and axis columns. Common columns include
-information_gain_bits, forward_bits, hindsight_bits_per_token and hindsight_abs_bits_per_token; unavailable axes/turns
+information_gain_bits, forward_bits_per_token, forward_abs_bits_per_token,
+hindsight_bits_per_token and hindsight_abs_bits_per_token; unavailable axes/turns
 have empty fields. Neither Gaussian nor hindsight adds diagnostic score columns.
 Keys include config for the Gaussian-only comparison grid, which retains its seven
 configurations. Gaussian canonical gains use unrounded values. The Gaussian-only
 stdout summary reports mean/median user-turn information_gain_bits per language and config,
 without dialogue totals, user_share, cumulative gain or relevance-filter counts.
 
-Gaussian-only scoring writes turns.csv, selected_hashes.txt and run_manifest.json
-(plus run.log through the CLI). The former wildchat_scores.csv and
-wildchat_turns.csv exports have been removed. Joint combined_turns.csv,
-screened_turns.csv and standalone hindsight_interactions.csv remain during
-output cleanup.
-Joint figures are plain numeric scatter plots: axes.png replaces quadrants.png,
-and three_axes.png compares Gaussian/UIG/hindsight without labels, category colours
-or thresholds. Signed UIG has a zero line. First user turns have Gaussian only
-and do not enter pairwise plots when the other score is missing. The pipeline no
-longer writes review.jsonl or candidate-state exports. Existing selected-dialogue
-JSONL contains text; keep it private. Joint stdout and score CSVs are numeric-only;
-the --no-text flag remains for other paths. The manifest may store a special EOS
-string, not dataset tokens.
+Scoring writes one numeric turns.csv, selected_hashes.txt, run_manifest.json and
+run.log. Joint runs retain private selected_dialogues.jsonl for replay. There is
+no combined_turns.csv, screened_turns.csv or review.jsonl. The standalone hindsight
+CSV remains during CLI consolidation. Figures axes.png and three_axes.png show
+signed means, without rule labels or thresholds, with zero lines on signed axes.
+Mean absolute scores are available alongside signed scores in turns.csv. Keep
+selected-dialogue files private; logs and score tables never contain dialogue text.
 
 Runs have manifests, time and logs; use --resume to skip a completed matching run.
 A parameter or input-hash change refuses resume. Incomplete outputs are preserved:
 use a new directory. Hindsight/controls retain explicit --force where supported.
 The shared summarize command reads existing numeric files; no neural model load.
 Differences in timestamps, file paths, git/source metadata and added canonical
-files are expected after refactoring. Observer diagnostic columns, its first-turn
-score and label-based figures are intentionally removed; subsequent user UIG
-values retain their existing definition.
+files are expected after refactoring. Diagnostic columns, first-turn model scores
+and label-based figures are removed. Forward intentionally changes its formula;
+Hindsight values are unchanged for complete, in-limit inputs. Oversized inputs
+now skip rather than contribute truncated-response scores.
 
 ```sh
 python -m promptwork compare OLD_RUN NEW_RUN
-python -m promptwork check-forward --device cpu
 ```
 
-Comparison checks combined information_gain_bits/forward_bits within absolute 1e-4,
-including matching missing values. Both runs must use the current column names;
-historical CSVs and manifests are left unchanged by the rename. It does not compare removed labels.
-Cache checking is a manual neural diagnostic, not part of routine toy execution.
+Comparison checks all five scores in turns.csv within absolute 1e-4, including
+matching missing values. Keys are conversation_id, msg_index and config. Both runs
+must use the same current schema and method; old candidate-relative UIG is not
+comparable with the new Forward scores. Historical files are left unchanged.
+Neural scoring diagnostics are manual, not part of routine toy execution.
 No real models were run during the refactor. The Colab notebook keeps the earlier
 200-line prepared input windows, then --limit 200 --select top --screen-top 20
 --seed 42 --language English; limit itself is a random eligible sample size.
@@ -356,14 +367,16 @@ its fixed criterion remain available during the scoring refactor.
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m pytest -q
 ```
 
-All tests are in tests/, including forward UIG and output-schema checks. Tests use
-random arrays, synthetic parquet, fixtures, fake backends and locally initialized
-tiny models; no pretrained weights or network downloads. Cached-tokenizer checks
+All tests are in tests/, including signed token-ratio and output-schema checks. Tests use
+random arrays, synthetic parquet, fixtures and fake backends; no model execution,
+pretrained weights or network downloads. Cached-tokenizer checks
 skip if unavailable. Core checks cover Woodbury/reference agreement, monotonicity,
 telescoping and zero updates; orchestration checks cover privacy, selection,
-all axis subsets, dtype/batch plumbing, cache restoration, common keys and resume.
+all axis subsets, dtype/batch plumbing, fixed context windows, complete-response
+skips, common keys and resume.
 
-Completed: one CLI, forward migration, one candidate builder, one pyproject,
+Completed: one CLI, shared token scorer for Forward/Hindsight, removal of candidate
+builders and cache-scoring duplication, one pyproject,
 shared model loading, retirement of wrappers/runners, common turn export and
 summaries. Old internal import paths moved; the public top-level Gaussian API stays.
 
@@ -378,7 +391,7 @@ Work left:
   diagnose template effects and positive-control failure before validity claims.
 - Specify expected behaviour for each axis; avoid Gaussian-top selection for an
   unbiased validation set and keep variants of one conversation in one split.
-- Add independently verified references/candidate handling for research datasets;
+- Add independently verified reference targets or a task-summary target for research datasets;
   final-answer proxies and automatically produced labels are not truth labels.
 - Validate language/script and length/truncation effects, numerical stability on
   long dialogues, and model/dtype dependence with manual neural runs.

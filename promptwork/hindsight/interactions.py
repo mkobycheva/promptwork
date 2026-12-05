@@ -30,15 +30,23 @@ def extract_interactions(conversations: Iterable[dict], k_messages: int = 5) -> 
             response = messages[j - 1]['content']
             if not response.strip():
                 continue
-            history = [{'role': m['role'], 'content': m['content']}
-                       for m in messages[:j - 1] if m['content'].strip()][-k_messages:]
-            while history and history[0]['role'] == 'assistant':
-                history.pop(0)
+            history = history_window(messages[:j - 1], k_messages)
             if not history or history[-1]['role'] != 'user':
-                continue
-            if any(m['role'] != ('user' if i % 2 == 0 else 'assistant')
-                   for i, m in enumerate(history)):
                 continue
             result.append(Interaction(conversation['id'], conversation['source'],
                 conversation['language'], j, user_count, history, response, followup['content']))
     return result
+
+
+def history_window(messages, k_messages=5):
+    """Choose the history once; never shrink it again after adding a follow-up."""
+    if k_messages < 1:
+        raise ValueError('k_messages must be positive')
+    history = [{'role':m['role'],'content':m['content']}
+               for m in messages if m['content'].strip()][-k_messages:]
+    while history and history[0]['role'] == 'assistant':
+        history.pop(0)
+    if any(m['role'] != ('user' if i % 2 == 0 else 'assistant')
+           for i,m in enumerate(history)):
+        return []
+    return history

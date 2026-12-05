@@ -11,8 +11,9 @@ import sys
 import numpy as np
 import pytest
 from promptwork.hindsight import extract_interactions, summarize_advantages
-from promptwork.hindsight.scorer import (FakeBackend, FakeTokenizer, HINDSIGHT_TEMPLATE,
-    prepare, prompt_ids, response_ids, batched_logprobs, preflight, score_interactions)
+from promptwork.hindsight.scorer import HINDSIGHT_TEMPLATE, prepare, score_interactions, hindsight_messages
+from promptwork.token_scoring import (FakeBackend, FakeTokenizer, prompt_ids, response_ids,
+                                      batched_logprobs, preflight, SkipScoring)
 from promptwork.hindsight import cli
 from promptwork.loaders.selection import select_dialogues
 
@@ -71,8 +72,8 @@ def test_empty_followup_is_not_silently_removed():
 def test_identity_without_hindsight_block():
     backend = FakeBackend()
     pair = extract_interactions([conversation()])[0]
-    p, _ = prompt_ids(backend.tokenizer, pair.history, None)
-    r, _ = response_ids(backend.tokenizer, pair.response)
+    p = prompt_ids(backend.tokenizer, pair.history)
+    r = response_ids(backend.tokenizer, pair.response)
     a = backend.token_logprobs(p, r)
     b = backend.token_logprobs(p.copy(), r.copy())
     assert np.array_equal(b - a, np.zeros(len(r)))
@@ -85,13 +86,13 @@ def test_fake_position_sign_and_two_means():
     backend = FakeBackend()
     prepared = prepare(pair[0], backend.tokenizer)
     base = backend.token_logprobs(prepared.base_prompt, prepared.response)
-    hind = backend.token_logprobs(prepared.hindsight_prompt, prepared.response)
+    hind = backend.token_logprobs(prepared.after_prompt, prepared.response)
     assert np.array_equal(hind - base, [0,1,0,0])  # EOS included.
     row = score_interactions(pair, backend)[0]
     assert row['mean_A'] == row['mean_abs_A'] == .25
     for key in ('mean_A', 'mean_abs_A'):
         assert row[key + '_bits'] == pytest.approx(row[key] / math.log(2))
-    assert set(row) == {'id','source','language','msg_index','user_turn_no', *cli.METRICS}
+    assert set(row) == {'id','source','language','msg_index','user_turn_no', *cli.METRICS,'skip_reason'}
     other = summarize_advantages([-2,-2,-2], [-3,-1,-2])
     assert other['mean_A'] == 0 and other['mean_abs_A'] == pytest.approx(2/3)
 
@@ -104,23 +105,9 @@ def test_response_alignment_eos_and_counters():
     assert full.response[-1] == backend.tokenizer.eos_token_id
     no_eos = prepare(pair, backend.tokenizer, append_eos=False)
     assert no_eos.response == full.response[:-1]
-    short = prepare(pair, backend.tokenizer, 12, 2)
-    assert short.base_removed > 0 and short.hindsight_removed > short.base_removed
-    assert short.response_removed == 2 and len(short.response) == 2
-
-
-def test_nondeterministic_response_ids_are_rejected():
-    class Changing(FakeTokenizer):
-        calls = 0
-        def __call__(self, text, add_special_tokens=False):
-            result = super().__call__(text, add_special_tokens)
-            if text.endswith(self.eos_token):
-                self.calls += 1
-                result['input_ids'][0] += self.calls
-            return result
-    pair = extract_interactions([conversation()])[0]
-    with pytest.raises(AssertionError, match='identical'):
-        prepare(pair, Changing())
+    with pytest.raises(SkipScoring, match='response_limit'):
+        prepare(pair, backend.tokenizer, max_prompt_tokens=12, max_response_tokens=2)
+    assert score_interactions([pair], backend, max_response_tokens=2)[0]['skip_reason']=='response_limit'
 
 
 def test_chat_template_fallback_and_flags():
@@ -131,9 +118,10 @@ def test_chat_template_fallback_and_flags():
     pair = extract_interactions([conversation()])[0]
     assert prepare(pair, OldTokenizer()).response == prepare(pair, FakeTokenizer()).response
     tok = FakeTokenizer()
-    full, removed = prompt_ids(tok, pair.history, pair.followup)
-    tail, removed_tail = prompt_ids(tok, pair.history, pair.followup, 20)
-    assert tail == full[-20:] and removed == 0 and removed_tail == len(full) - 20
+    full = prompt_ids(tok, hindsight_messages(pair.history, pair.followup))
+    assert full == prepare(pair, tok).after_prompt
+    with pytest.raises(SkipScoring, match='prompt_limit'):
+        prepare(pair, tok, max_prompt_tokens=20)
 
 
 def test_batch_equals_single_sort_restores_order():
@@ -185,7 +173,7 @@ def test_cli_artifacts_sampler_force_no_text(monkeypatch, tmp_path):
     with pytest.raises(FileExistsError):
         cli.main(args)
     (out/'unrelated.txt').write_text('synthetic')
-    assert cli.main(args+['--force','--no-append-eos']) == 0
+    assert cli.main(args+['--force']) == 0
     assert (out/'unrelated.txt').exists()
 
 
@@ -211,7 +199,7 @@ def test_cached_tokenizer_response_alignment():
     tok = AutoTokenizer.from_pretrained(str(cache),local_files_only=True)
     pair = extract_interactions([conversation()])[0]
     p = prepare(pair,tok)
-    expected, _ = response_ids(tok,pair.response)
+    expected = response_ids(tok,pair.response)
     assert p.response == expected and p.response[-1] == tok.eos_token_id
 
 
@@ -253,7 +241,7 @@ def test_fake_csv_manifest_and_full_summary_integration(monkeypatch,tmp_path):
     manifest=json.loads((out/'run_manifest.json').read_text())
     with (out/'hindsight_interactions.csv').open() as stream:
         reader=csv.DictReader(stream);rows=list(reader);fields=reader.fieldnames
-    assert manifest['csv_schema']=={'version':3,'columns':fields}
+    assert manifest['csv_schema']=={'version':4,'columns':fields}
     assert manifest['preflight']['passed'] and manifest['preflight']['max_abs_difference']==0
     chosen,_=select_dialogues(source,'English',5,5,42,4,20)
     interactions=extract_interactions(list(chosen))
@@ -261,7 +249,7 @@ def test_fake_csv_manifest_and_full_summary_integration(monkeypatch,tmp_path):
     for row,item in zip(rows,interactions):
         prepared=prepare(item,backend.tokenizer)
         base=backend.token_logprobs(prepared.base_prompt,prepared.response)
-        hind=backend.token_logprobs(prepared.hindsight_prompt,prepared.response)
+        hind=backend.token_logprobs(prepared.after_prompt,prepared.response)
         assert float(row['mean_A'])==pytest.approx((hind-base).mean())
         assert float(row['mean_abs_A'])==pytest.approx(np.abs(hind-base).mean())
     load_summarizer().summarize(tmp_path)

@@ -29,3 +29,18 @@ def test_one_offline_loader_dtype_seed_and_device(monkeypatch,tmp_path,dtype):
     assert calls['tok'][1]=={'local_files_only':True,'use_fast':True}
     assert calls['weights'][1]=={'local_files_only':True,'torch_dtype':getattr(torch,dtype)}
     assert models.cached_snapshot(str(tmp_path),None)==str(tmp_path.resolve())
+
+
+def test_standalone_shared_backend_uses_the_common_loader(monkeypatch,tmp_path):
+    from promptwork.token_scoring import HFBackend
+    calls=[]
+    model=SimpleNamespace(parameters=lambda:iter([SimpleNamespace(device='cpu')]),
+                          config=SimpleNamespace(max_position_embeddings=4096))
+    tokenizer=SimpleNamespace(chat_template='synthetic',model_max_length=8192)
+    monkeypatch.setitem(sys.modules,'torch',SimpleNamespace())
+    def loaded(path,**kwargs):calls.append((path,kwargs));return model,tokenizer
+    monkeypatch.setattr(models,'load_language_model',loaded)
+    backend=HFBackend(str(tmp_path),device='cpu',dtype='float16',seed=9)
+    assert calls==[(str(tmp_path),{'device':'cpu','seed':9,'dtype':'float16'})]
+    assert backend.model is model and backend.tokenizer is tokenizer
+    assert backend.max_sequence_tokens==4096

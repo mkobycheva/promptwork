@@ -6,7 +6,7 @@ def _panel(ax, frame, x, y, xlabel, ylabel):
     points = frame[[x, y]].dropna()
     ax.scatter(points[x], points[y], s=45, alpha=.8)
     for column, line in ((x, ax.axvline), (y, ax.axhline)):
-        if column == 'forward_bits':
+        if column in ('forward_bits_per_token','hindsight_bits_per_token'):
             line(0, color='grey', lw=.7, ls='--')
     rho = rank_correlation(points[x], points[y])
     correlation = f'{rho:.3f}' if rho is not None else 'undefined'
@@ -27,7 +27,7 @@ def _figure(frame, pairs, path):
     plt.close(fig)
 
 
-PAIR = ('information_gain_bits', 'forward_bits', 'Information Gain (bits)', 'Forward Influence (bits; candidate-relative)')
+PAIR = ('information_gain_bits', 'forward_bits_per_token', 'Information Gain (bits)', 'Forward Influence: mean A (bits/token)')
 
 
 def plot(frame, out_dir):
@@ -36,7 +36,7 @@ def plot(frame, out_dir):
 
 def plot_three_axes(frame, out_dir):
     _figure(frame, [PAIR,
-        ('information_gain_bits', 'hindsight_abs_bits_per_token', 'Information Gain (bits)',
-         'Hindsight Influence: mean |A| (bits/token)'),
-        ('forward_bits', 'hindsight_abs_bits_per_token', 'Forward Influence (bits; candidate-relative)',
-         'Hindsight Influence: mean |A| (bits/token)')], out_dir / 'three_axes.png')
+        ('information_gain_bits', 'hindsight_bits_per_token', 'Information Gain (bits)',
+         'Hindsight Influence: mean A (bits/token)'),
+        ('forward_bits_per_token', 'hindsight_bits_per_token', 'Forward Influence: mean A (bits/token)',
+         'Hindsight Influence: mean A (bits/token)')], out_dir / 'three_axes.png')

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from promptwork.hindsight.controls import load_cases, error_mask, score_cases, summary, write_results
-from promptwork.hindsight.scorer import FakeTokenizer, response_ids
+from promptwork.token_scoring import FakeTokenizer, response_ids
 
 
 class OffsetTokenizer(FakeTokenizer):
@@ -86,7 +86,7 @@ def test_expanded_dialogues_have_three_pairs_and_shared_reference():
 def test_offsets_and_eos_exclusion():
     case = synthetic_cases()[0]
     tok = OffsetTokenizer()
-    ids, _ = response_ids(tok, case['y'])
+    ids = response_ids(tok, case['y'])
     error, other = error_mask(tok, case, ids)
     assert error.sum() == 1
     assert not error[-1] and not other[-1]
@@ -143,7 +143,8 @@ def test_cached_fast_tokenizer_mapping():
 
 
 def test_empty_uses_fixed_block_and_preserves_registered_summary():
-    from promptwork.hindsight.scorer import HINDSIGHT_TEMPLATE, prompt_ids
+    from promptwork.hindsight.scorer import HINDSIGHT_TEMPLATE, hindsight_messages
+    from promptwork.token_scoring import prompt_ids
     class Recording(CorrectionBackend):
         def __init__(self):
             super().__init__()
@@ -154,9 +155,9 @@ def test_empty_uses_fixed_block_and_preserves_registered_summary():
     backend = Recording()
     case = synthetic_cases()[0]
     rows, _, _ = score_cases([case], backend)
-    expected, _ = prompt_ids(backend.tokenizer, case['messages_x'], '')
+    expected = prompt_ids(backend.tokenizer, hindsight_messages(case['messages_x'], ''))
     assert expected in backend.prompts
-    base, _ = prompt_ids(backend.tokenizer, case['messages_x'])
+    base = prompt_ids(backend.tokenizer, case['messages_x'])
     assert expected != base
     block = backend.tokenizer(HINDSIGHT_TEMPLATE.format(followup=''))['input_ids']
     assert any(expected[i:i+len(block)] == block for i in range(len(expected)))

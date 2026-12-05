@@ -78,18 +78,6 @@ def rank_correlation(x, y):
     return float(np.corrcoef(*ranks)[0,1])
 
 
-def hindsight_summary(df):
-    stats = {}
-    for name in HINDSIGHT_COLUMNS:
-        values = df[name].dropna().astype(float).to_numpy()
-        stats[name] = {'mean':float(values.mean()) if len(values) else None,
-                       'median':float(np.median(values)) if len(values) else None}
-    available = df['hindsight_abs_bits_per_token'].notna()
-    return {'columns':stats, 'turns_with_hindsight':int(available.sum()),
-            'turns_without_hindsight':int((~available).sum()),
-            'spearman_with_information_gain_bits':rank_correlation(df['hindsight_abs_bits_per_token'],df['information_gain_bits']),
-            'spearman_with_forward_bits':rank_correlation(df['hindsight_abs_bits_per_token'],df['forward_bits'])}
-
 class Tee:
     def __init__(self, terminal, log):
         self.terminal, self.log = terminal, log
@@ -105,10 +93,10 @@ class Tee:
         self.log.flush()
 
 
-HINDSIGHT_COLUMNS = ['hindsight_bits_per_token','hindsight_abs_bits_per_token']
-
+SCORE_COLUMNS = ['information_gain_bits','forward_bits_per_token','forward_abs_bits_per_token',
+                 'hindsight_bits_per_token','hindsight_abs_bits_per_token']
 TURN_COLUMNS = ['conversation_id','source','language','msg_index','user_turn_no','config',
-                'information_gain_bits','forward_bits',*HINDSIGHT_COLUMNS]
+                *SCORE_COLUMNS,'forward_skip_reason','hindsight_skip_reason']
 
 
 def write_turns(run_dir, rows):
@@ -154,15 +142,11 @@ def summarize(root):
             n = len({r.get('conversation_id',r.get('conversation')) for r in rows})
             lines += [f'{source} / {language} / {config}: {n} conversations; {len(rows)} user turns.','',
                       '| Metric | n | Mean | Median |','|---|---:|---:|---:|']
-            for key in ('information_gain_bits','forward_bits',*HINDSIGHT_COLUMNS):
+            for key in SCORE_COLUMNS:
                 values = [(1. if r[key]=='True' else 0. if r[key]=='False' else float(r[key]))
                           for r in rows if r.get(key) not in (None,'')]
                 if values:
                     lines.append(f'| {key} | {len(values)} | {statistics.mean(values):.6f} | {statistics.median(values):.6f} |')
-        hs = manifest.get('hindsight',{}).get('summary')
-        if hs:
-            lines += ['', 'Hindsight coverage: '+str(hs['turns_with_hindsight'])+' with values; '+
-                      str(hs['turns_without_hindsight'])+' without values.']
         if manifest.get('error') or manifest.get('error_type'):
             error = manifest.get('error',{})
             lines += ['', 'Failure type: '+str(error.get('type',manifest.get('error_type','unknown')))]
@@ -178,45 +162,30 @@ def main(argv=None):
     summarize(args.run_dir)
 
 def read_rows(directory):
-    path = Path(directory) / 'combined_turns.csv'
-    rows = {}
-    with path.open(newline='', encoding='utf-8') as source:
-        reader = csv.DictReader(source)
-        required = {'conversation', 'turn', 'information_gain_bits', 'forward_bits'}
-        if not required <= set(reader.fieldnames or []):
-            raise ValueError(f'{path}: missing required columns')
-        for number, row in enumerate(reader, 2):
-            try:
-                key = (row['conversation'], int(row['turn']))
-                values = tuple(float(row[column]) if row[column] else None
-                               for column in ('information_gain_bits', 'forward_bits'))
-            except (ValueError, TypeError, KeyError) as exc:
-                raise ValueError(f'{path}:{number}: invalid key or numeric value') from exc
-            if not key[0] or key in rows:
-                raise ValueError(f'{path}:{number}: empty or duplicate key')
-            if not all(value is None or math.isfinite(value) for value in values):
-                raise ValueError(f'{path}:{number}: non-finite score')
-            rows[key] = values
+    path=Path(directory)/'turns.csv'
+    rows={}
+    with path.open(newline='',encoding='utf-8') as stream:
+        reader=csv.DictReader(stream)
+        if not {'conversation_id','msg_index','config',*SCORE_COLUMNS} <= set(reader.fieldnames or []):
+            raise ValueError('Missing required score columns')
+        for row in reader:
+            key=(row['conversation_id'],int(row['msg_index']),row['config'])
+            if not key[0] or key in rows:raise ValueError('Empty or duplicate key')
+            values=tuple(float(row[k]) if row[k] else None for k in SCORE_COLUMNS)
+            if any(v is not None and not math.isfinite(v) for v in values):raise ValueError('Non-finite score')
+            rows[key]=values
     return rows
 
 
-def compare(old, new, tolerance=1e-4):
-    """Return aggregate differences only; never include row text or IDs."""
-    common = old.keys() & new.keys()
-    result = {'old_rows': len(old), 'new_rows': len(new),
-              'missing_keys': len(old.keys() - new.keys()),
-              'extra_keys': len(new.keys() - old.keys()),
-              'information_gain_bits_mismatches': 0, 'forward_bits_mismatches': 0,
-              'max_abs_information_gain_bits': 0., 'max_abs_forward_bits': 0.}
-    for key in common:
-        a, b = old[key], new[key]
-        for index, column in enumerate(('information_gain_bits', 'forward_bits')):
-            if a[index] is None or b[index] is None:
-                result[column + '_mismatches'] += a[index] != b[index]
-                continue
-            error = abs(a[index] - b[index])
-            result['max_abs_' + column] = max(result['max_abs_' + column], error)
-            result[column + '_mismatches'] += error > tolerance
+def compare(old,new,tolerance=1e-4):
+    result={'old_rows':len(old),'new_rows':len(new),'missing_keys':len(old.keys()-new.keys()),
+            'extra_keys':len(new.keys()-old.keys())}
+    for i,column in enumerate(SCORE_COLUMNS):
+        errors=[abs(old[k][i]-new[k][i]) for k in old.keys()&new.keys()
+                if old[k][i] is not None and new[k][i] is not None]
+        missing=sum((old[k][i] is None)!=(new[k][i] is None) for k in old.keys()&new.keys())
+        result[column+'_mismatches']=missing+sum(e>tolerance for e in errors)
+        result['max_abs_'+column]=max(errors,default=0.)
     return result
 
 
@@ -235,8 +204,7 @@ def compare_main(argv=None):
         return 2
     for name, value in result.items():
         print(f'{name}: {value}')
-    equal = not any(result[key] for key in ('missing_keys', 'extra_keys',
-                                           'information_gain_bits_mismatches', 'forward_bits_mismatches'))
+    equal = not any(result[k] for k in ('missing_keys','extra_keys',*(c+'_mismatches' for c in SCORE_COLUMNS)))
     print('MATCH' if equal else 'DIFFERENT')
     return 0 if equal else 1
 

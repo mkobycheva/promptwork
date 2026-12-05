@@ -78,13 +78,17 @@ See the [pilot instructions](docs/COMBINED_PILOT.md) for a complete scoring comm
 `turns.csv` has shared conversation/message keys and numeric axis columns.
 The Gaussian runner writes only this score table, without separate dialogue
 scores, chunk statistics or cumulative gains.
-Forward outputs contain only `forward_bits`, without automatic labels or auxiliary
-diagnostics. `forward_bits` still uses the candidate-relative formula at this
-rename-only stage; the token-ratio change follows separately. The initial user turn has no Forward score. Figures (`axes.png` and
-`three_axes.png`) are plain numeric scatter plots without category thresholds.
-Hindsight retains signed `mean_A` and absolute `mean_abs_A` (the shared table
-uses `hindsight_bits_per_token` and `hindsight_abs_bits_per_token`).
-Null controls and auxiliary hindsight metrics have been removed; the template and the two retained formulas are unchanged.
+Forward and Hindsight both report signed mean A and mean |A| in bits per token:
+`forward_bits_per_token`, `forward_abs_bits_per_token`,
+`hindsight_bits_per_token`, and `hindsight_abs_bits_per_token`.
+Forward scores the full last assistant reply as a reference proxy; Hindsight
+scores the preceding reply. Both share one model, tokenizer and token scorer.
+There is no candidate softmax, answer prefix or independent context truncation.
+With K=5, contexts and full responses must fit the configured token limits;
+otherwise scores stay empty and a `*_skip_reason` explains why. First user turns
+have only Information Gain. The three-panel figure compares the signed means;
+absolute means are retained in the CSV for comparison. Null controls and automatic
+labels are removed. The hindsight template remains unchanged.
 Selected-dialogue JSONL still contains text and must stay local. Exact dialogue
 selection is reproducible; floating-point results can differ across hardware, dtype and library versions.
 
@@ -105,7 +109,8 @@ shared correct final answer, for comparing the axes on the same synthetic inputs
 ## Layout and work left
 
 - `promptwork/gaussian/`: Gaussian posterior, weighting and segmentation.
-- `promptwork/forward.py`: candidate scoring and per-user-turn UIG.
+- `promptwork/forward.py`: full-reference Forward interaction preparation.
+- `promptwork/token_scoring.py`: shared token backend, limits, means and preflight.
 - `promptwork/hindsight/`: token scoring, interactions and synthetic controls.
 - `promptwork/loaders/`: schema, streaming reader, selection and pinned sources.
 - `promptwork/models.py`: common offline model loading.
@@ -125,7 +130,8 @@ Open [examples/review_dialogues.html](examples/review_dialogues.html) directly i
 a browser (double-click; no server, install, Docker or model). Choose the prepared
 curated JSONL, read full conversations, and mark Include / Exclude / Later with
 optional notes. The default seeded shuffle is repeatable but is not the Python
-pipeline sampler; message/user-turn indices and candidate eligibility are shown.
+pipeline sampler; message/user-turn indices are shown. A local viewer may still
+show its legacy candidate-eligibility indicator; the scorer no longer uses it.
 The file is indexed in 1 MiB chunks; only the current dialogue is decoded.
 
 Decisions autosave when the browser permits file-page storage; export the JSON at

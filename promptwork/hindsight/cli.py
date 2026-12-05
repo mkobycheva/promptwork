@@ -13,10 +13,11 @@ import time
 from promptwork.loaders.selection import select_dialogues
 from ..reporting import sha256_file, write_json, versions
 from .interactions import extract_interactions
-from .scorer import FakeBackend, HFBackend, HINDSIGHT_TEMPLATE, score_interactions, preflight
+from ..token_scoring import FakeBackend, HFBackend, preflight
+from .scorer import HINDSIGHT_TEMPLATE, score_interactions
 
 METRICS = ['mean_A', 'mean_abs_A', 'mean_A_bits', 'mean_abs_A_bits']
-FIELDS = ['id', 'source', 'language', 'msg_index', 'user_turn_no', *METRICS]
+FIELDS = ['id', 'source', 'language', 'msg_index', 'user_turn_no', *METRICS, 'skip_reason']
 OWN_OUTPUTS = ['selected_hashes.txt', 'hindsight_interactions.csv', 'run_manifest.json', 'turns.csv']
 
 
@@ -36,7 +37,6 @@ def main(argv=None):
     parser.add_argument('--max-prompt-tokens', type=int, default=2048)
     parser.add_argument('--max-response-tokens', type=int, default=512)
     parser.add_argument('--batch-size', type=int, default=4)
-    parser.add_argument('--append-eos', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--preflight', action='store_true')
     parser.add_argument('--force', action='store_true')
     parser.add_argument('--resume',action='store_true')
@@ -76,8 +76,8 @@ def main(argv=None):
                 'model_path': str(model), 'model_snapshot': model.name if re.fullmatch('[0-9a-f]{40}', model.name) else None,
                 'hindsight_template': HINDSIGHT_TEMPLATE, 'k_messages': args.k_messages,
                 'max_prompt_tokens': args.max_prompt_tokens, 'max_response_tokens': args.max_response_tokens,
-                'batch_size': args.batch_size, 'dtype':args.dtype, 'append_eos': args.append_eos, 'seed': args.seed,
-                'csv_schema': {'version': 3, 'columns': FIELDS},
+                'batch_size': args.batch_size, 'dtype':args.dtype, 'append_eos': True, 'seed': args.seed,
+                'csv_schema': {'version': 4, 'columns': FIELDS},
                 'preflight_requested': args.preflight, 'preflight': None,
                 'git_commit': git_commit, 'versions': versions(),
                 'selection': {'languages': args.languages, 'n_per_language': args.n_per_language,
@@ -114,7 +114,7 @@ def main(argv=None):
                 raise RuntimeError('Hindsight preflight did not pass')
             rows = score_interactions(interactions, backend,
                 max_prompt_tokens=args.max_prompt_tokens, max_response_tokens=args.max_response_tokens,
-                append_eos=args.append_eos, batch_size=args.batch_size)
+                append_eos=True, batch_size=args.batch_size)
         else:
             rows = []
             manifest['preflight'] = None
@@ -126,7 +126,7 @@ def main(argv=None):
         from ..reporting import write_turns
         write_turns(out, [dict(conversation_id=r['id'],source=r['source'],language=r['language'],
             msg_index=r['msg_index'],user_turn_no=r['user_turn_no'],config='default',
-            hindsight_bits_per_token=r['mean_A_bits'],hindsight_abs_bits_per_token=r['mean_abs_A_bits']) for r in rows])
+            hindsight_bits_per_token=r['mean_A_bits'],hindsight_abs_bits_per_token=r['mean_abs_A_bits'],hindsight_skip_reason=r['skip_reason']) for r in rows])
         manifest['source_counts'] = {source: sum(r['source'] == source for r in rows)
                                      for source in sorted({r['source'] for r in rows})}
         manifest['output_sha256'] = {name: sha256_file(out / name) for name in OWN_OUTPUTS

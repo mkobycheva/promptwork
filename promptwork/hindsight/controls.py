@@ -10,7 +10,8 @@ from pathlib import Path
 import numpy as np
 
 from .interactions import Interaction
-from .scorer import HFBackend, HINDSIGHT_TEMPLATE, prepare, batched_logprobs
+from ..token_scoring import HFBackend, batched_logprobs
+from .scorer import HINDSIGHT_TEMPLATE, prepare
 
 REGISTERED_TYPES = ('correction', 'same_topic', 'unrelated', 'thanks')
 TYPES = (*REGISTERED_TYPES, 'empty')
@@ -76,12 +77,12 @@ def score_cases(cases, backend):
             # Never serialize tokenizer exception text: it may contain tokens.
             skipped.append({'id': case['id'], 'reason': str(exc) if type(exc) is ValueError
                             and str(exc) in ('error_not_unique', 'offset_ids_mismatch',
-                            'span_boundary_crossing', 'span_missing_or_truncated') else 'offset_mapping_unavailable'})
+                            'span_boundary_crossing', 'span_missing_or_truncated',
+                            'response_limit', 'prompt_limit', 'model_context_limit') else 'offset_mapping_unavailable'})
             continue
         mapping.append({'id':case['id'], 'n_error_tokens':int(error.sum()),
-                        'prompt_truncated':any(p.base_removed or p.hindsight_removed for p in prepared),
-                        'response_truncated':bool(prepared[0].response_removed)})
-        prompts = [prepared[0].base_prompt] + [p.hindsight_prompt for p in prepared]
+                        'complete_response':True})
+        prompts = [prepared[0].base_prompt] + [p.after_prompt for p in prepared]
         values = batched_logprobs(backend, prompts, [ids] * len(prompts), batch_size=1,
                                  conversation_ids=[case['id']] * len(prompts))
         for kind, value in zip(TYPES, values[1:]):

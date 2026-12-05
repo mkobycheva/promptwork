@@ -1,11 +1,10 @@
 # Reproducible joint pilot
 
-The former combined.py is now `python -m promptwork score`. Models and formulas
-are unchanged for subsequent user UIG values. Observer labels and diagnostics
-have been removed, and the initial task has no UIG. Use the same prepared JSONL,
-selection flags, snapshots and dtype
-when comparing with an earlier run; source paths/timestamps/git metadata differ.
-The final assistant candidate is a reference proxy, not factual ground truth.
+The joint command is python -m promptwork score. Forward now measures mean token
+log-ratios on the full last assistant reply, without candidate softmax. Its numbers
+are intentionally different from historical UIG. Hindsight keeps its formula and
+fixed template, with the shared full-response skip policy. Existing results stay
+unchanged on disk. The final reply is a reference proxy, not verified truth.
 
 Install `.[data,analysis,neural]` from the root pyproject. One-time model caching
 is explicit; neither scoring nor summary commands download anything:
@@ -42,31 +41,29 @@ For the older first-200-line experiment, create that input window first; --limit
 samples eligible conversations and never means a prefix. New validation studies
 should use a planned random sample instead of Gaussian-top selection.
 
-The pipeline scores Gaussian for every selected eligible conversation. The
-all/random/top switch chooses forward-judged conversations. Hindsight scores only
-those judged conversations and shares the already loaded forward; first user
-turns have neither forward UIG nor hindsight. Category thresholds have been removed.
+The pipeline scores Gaussian for every selected conversation. all/random/top
+chooses a shared pool for Forward and Hindsight. Language/message filters replace
+the old candidate eligibility rule, so hashes can differ from previous runs.
+K=5 is fixed before rendering the pair; both prompts and the complete response
+must fit 2048/512 tokens and the model context limit. Oversized inputs get empty
+scores and an explicit skip reason. No independent context or answer truncation.
 
-Outputs: common numeric-only turns.csv, combined_turns.csv and
-screened_turns.csv, selected_hashes.txt, run_manifest.json, run.log, axes.png,
-and with hindsight three_axes.png. Scatter plots have no automatic categories or
-thresholds. selected_dialogues.jsonl retains private text; do not display or
-publish it. The pipeline no longer exports review.jsonl, forward labels or
-auxiliary forward diagnostics. Hindsight adds only hindsight_bits_per_token and
-hindsight_abs_bits_per_token; null-control, token-count and truncation columns are removed.
-The two scores retain their previous formulas and tokenization defaults. Special EOS is allowed in model metadata; no
-decoded dataset tokens are exported.
+Outputs: turns.csv (five scores plus turn keys and two skip reasons),
+selected_hashes.txt, run_manifest.json, run.log, axes.png and three_axes.png.
+selected_dialogues.jsonl retains private text; do not display or publish it.
+The figure compares signed means; absolute means are retained in the CSV.
+There is no combined_turns.csv, screened_turns.csv or candidate-state export.
 
 ```sh
 python -m promptwork compare OLD_RUN NEW_RUN
-python -m promptwork check-forward --device cpu
 ```
 
-The first command reads CSVs only. The second loads a cached model and compares
-cache-based scores to full forward, so run it manually. Float32 joint scoring
-also has a preflight; low-precision runs explicitly skip that preflight.
+Compare only runs using the same current method/schema. Float32 joint runs perform
+the shared token scorer preflight automatically; use --preflight to request it for
+other dtypes. No model is loaded by summarize or compare.
 
-Resume a completed matching run by repeating its score command with --resume.
-Incomplete directories are preserved and require a new run directory. The
-output-free colab/combined.ipynb invokes this CLI with the pinned Qwen3-4B,
-embedding batch size 1 and the historical input-window/selection settings.
+Resume a completed matching run with --resume. Incomplete directories require a
+new run directory. Local notebooks should use turns.csv as their completion
+marker, rather than combined_turns.csv. The local notebook and dialogue viewer
+are not edited by this implementation step; their legacy candidate-eligibility
+indicator is no longer the pipeline's eligibility rule.
