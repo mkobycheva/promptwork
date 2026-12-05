@@ -80,4 +80,4 @@ def test_dialogue_passes_joining_config(monkeypatch):
     separate = scoring.score_dialogue(turns, HashingEmbedder(8),
                                       IGConfig(join_wrapped_lines=False))
     assert chunk_counts == [1,2]
-    assert joined.turns[0].ig == separate.turns[0].ig == 0
+    assert joined.turns[0].information_gain_nats == separate.turns[0].information_gain_nats == 0

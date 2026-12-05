@@ -53,7 +53,7 @@ def select_rows(rows, languages='all', n_per_language=25, top_languages=5,
     lookup = {r['conversation_hash']: r for r in rows}
     return [lookup[r['id']] for r in chosen], used
 
-def select_for_observer(path, language, n, seed, min_turns=4, max_turns=20, max_chars=300):
+def select_for_forward(path, language, n, seed, min_turns=4, max_turns=20, max_chars=300):
     """Reuse the Gaussian runner's per-language sorted, seeded sample rule.
 
     One explicitly selected language per combined run; scan all rows before
@@ -61,7 +61,7 @@ def select_for_observer(path, language, n, seed, min_turns=4, max_turns=20, max_
     """
     import sys
     from collections import Counter
-    from ..observer import candidates_for_messages
+    from ..forward import candidates_for_messages
     from .reader import read_jsonl
     if not language or language.strip().casefold() == 'all' or ',' in language:
         raise ValueError('Combined runs require one explicit --language; run languages separately')

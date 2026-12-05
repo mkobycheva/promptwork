@@ -1,4 +1,4 @@
-"""Observer-UIG: candidates, distributions, formulas and per-user-turn analysis.
+"""Forward Influence: candidate-relative scoring pending the token-ratio update.
 
 All probability metrics use bits. Neural and pandas imports are lazy.
 """
@@ -29,8 +29,8 @@ Message = dict  # {"role": "user" | "assistant", "content": str}
 
 @dataclass
 class Candidate:
-    text: str                       # what the LLM observer scores
-    keywords: Sequence[str] = ()    # only used by KeywordObserver
+    text: str                       # what the LLM forward scores
+    keywords: Sequence[str] = ()    # only used by KeywordForwardScorer
 
 
 def softmax(x: np.ndarray, temperature: float = 1.0) -> np.ndarray:
@@ -40,7 +40,7 @@ def softmax(x: np.ndarray, temperature: float = 1.0) -> np.ndarray:
     return e / e.sum()
 
 
-class Observer:
+class ForwardScorer:
     """Base class. Subclasses implement `scores` (unnormalised log-scores)."""
 
     temperature: float = 1.0  # fixed scoring temperature
@@ -53,8 +53,8 @@ class Observer:
 
 
 # --------------------------------------------------------------------------- toy
-class KeywordObserver(Observer):
-    """Toy observer: keyword hits with recency weighting. Smoke tests only."""
+class KeywordForwardScorer(ForwardScorer):
+    """Toy forward: keyword hits with recency weighting. Smoke tests only."""
 
     def __init__(self, beta: float = 1.2, recency: float = 0.35):
         self.beta = beta
@@ -77,8 +77,8 @@ class KeywordObserver(Observer):
 PROBE_EN = "Based only on the conversation above, what is the correct final answer? Reply with the answer only."
 
 
-class HFObserver(Observer):
-    """Real observer: log P(candidate | conversation + probe) from a causal LM."""
+class HFForwardScorer(ForwardScorer):
+    """Real forward: log P(candidate | conversation + probe) from a causal LM."""
 
     def __init__(
         self,
@@ -105,9 +105,9 @@ class HFObserver(Observer):
     def from_loaded_model(cls, model, tokenizer, *, probe=PROBE_EN, length_norm='sum',
                           max_context_tokens=3000):
         """Share an already prepared model/tokenizer without another load or cast."""
-        observer = cls.__new__(cls)
-        observer._set_loaded(model, tokenizer, probe, length_norm, max_context_tokens)
-        return observer
+        forward = cls.__new__(cls)
+        forward._set_loaded(model, tokenizer, probe, length_norm, max_context_tokens)
+        return forward
 
     def _prompt_ids(self, messages: list[Message]) -> list[int]:
         msgs = [{"role": m["role"], "content": m["content"]} for m in messages]
@@ -166,7 +166,7 @@ def analyze(
     messages: list[Message],
     candidates: list[Candidate],
     z_idx: int,
-    observer: Observer,
+    forward: ForwardScorer,
 ):
     """Return user-turn UIG only; the initial task has no influence score.
 
@@ -180,11 +180,11 @@ def analyze(
             continue
         value = None
         if rows:
-            before = observer.distribution(messages[:k], candidates)
-            after = observer.distribution(messages[:k + 1], candidates)
+            before = forward.distribution(messages[:k], candidates)
+            after = forward.distribution(messages[:k + 1], candidates)
             value = uig(before, after, z_idx)
-        rows.append({'turn': len(rows) + 1, 'UIG_bits': value})
-    return pd.DataFrame(rows, columns=['turn', 'UIG_bits'])
+        rows.append({'turn': len(rows) + 1, 'forward_bits': value})
+    return pd.DataFrame(rows, columns=['turn', 'forward_bits'])
 
 
 def candidates_for_messages(messages, max_chars=300):
@@ -203,31 +203,31 @@ def candidates_for_messages(messages, max_chars=300):
     return [Candidate(text=text) for text in texts], last
 
 
-def reference_observer_scores(observer, messages, candidates):
+def reference_forward_scores(forward, messages, candidates):
     """Short full-forward oracle for checking KV-cache scoring before a real run."""
-    torch = observer.torch
-    prompt = observer._prompt_ids(messages)
+    torch = forward.torch
+    prompt = forward._prompt_ids(messages)
     scores = []
     with torch.no_grad():
         for candidate in candidates:
-            tokens = observer.tok(candidate.text, add_special_tokens=False)['input_ids']
+            tokens = forward.tok(candidate.text, add_special_tokens=False)['input_ids']
             if not tokens:
-                raise ValueError('Observer candidate has no tokens')
-            ids = torch.tensor([prompt + tokens], device=observer.device)
-            logits = observer.model(input_ids=ids, use_cache=False).logits.float()
+                raise ValueError('ForwardScorer candidate has no tokens')
+            ids = torch.tensor([prompt + tokens], device=forward.device)
+            logits = forward.model(input_ids=ids, use_cache=False).logits.float()
             logp = torch.log_softmax(logits[0, len(prompt) - 1:-1], dim=-1)
             indices = torch.tensor(tokens, device=logp.device)
             score = logp[torch.arange(len(tokens), device=logp.device), indices].sum().item()
-            scores.append(score / len(tokens) if observer.length_norm == 'mean' else score)
+            scores.append(score / len(tokens) if forward.length_norm == 'mean' else score)
     return np.array(scores)
 
 
-def validate_observer(observer):
+def validate_forward(forward):
     messages = [{'role': 'user', 'content': 'Choose a short answer: A or B C.'}]
     candidates = [Candidate('A'), Candidate('B C')]
-    fast = observer.scores(messages, candidates)
-    reference = reference_observer_scores(observer, messages, candidates)
-    reversed_scores = observer.scores(messages, candidates[::-1])[::-1]
+    fast = forward.scores(messages, candidates)
+    reference = reference_forward_scores(forward, messages, candidates)
+    reversed_scores = forward.scores(messages, candidates[::-1])[::-1]
     np.testing.assert_allclose(fast, reference, rtol=1e-4, atol=1e-4)
     np.testing.assert_allclose(fast, reversed_scores, rtol=1e-4, atol=1e-4)
     return {'passed': True, 'atol': 1e-4, 'rtol': 1e-4,
@@ -238,22 +238,22 @@ def validate_observer(observer):
 class NonFiniteScores(ValueError):
     def __init__(self, conversation_id):
         self.conversation_id = conversation_id
-        super().__init__(f'Non-finite observer log probabilities for conversation {conversation_id}')
+        super().__init__(f'Non-finite forward log probabilities for conversation {conversation_id}')
 
 
-def checked_analyze(messages, candidates, target, observer, conversation_id):
-    """Check each observer score vector before downstream metric calculations."""
-    original = observer.scores
+def checked_analyze(messages, candidates, target, forward, conversation_id):
+    """Check each forward score vector before downstream metric calculations."""
+    original = forward.scores
     def checked(*args, **kwargs):
         values = original(*args, **kwargs)
         if not np.isfinite(values).all():
             raise NonFiniteScores(conversation_id)
         return values
-    observer.scores = checked
+    forward.scores = checked
     try:
-        return analyze(messages, candidates, target, observer)
+        return analyze(messages, candidates, target, forward)
     finally:
-        observer.scores = original
+        forward.scores = original
 
 
 def check_cache(argv=None) -> int:
@@ -286,22 +286,22 @@ def check_cache(argv=None) -> int:
                 raise RuntimeError('CUDA is not available in this process')
             torch.manual_seed(0)
             path = cached_snapshot(MODEL, REVISION)
-            observer = HFObserver(path, device=args.device, length_norm=args.length_norm,
+            forward = HFForwardScorer(path, device=args.device, length_norm=args.length_norm,
                                   max_context_tokens=256)
-            observer.model.to(dtype=torch.float32)
-            probe = observer.probe
+            forward.model.to(dtype=torch.float32)
+            probe = forward.probe
             candidates = [Candidate(text) for text in texts]
-            lengths = [len(observer.tok(c.text, add_special_tokens=False)['input_ids']) for c in candidates]
+            lengths = [len(forward.tok(c.text, add_special_tokens=False)['input_ids']) for c in candidates]
             if len(lengths) != 2 or min(lengths) < 3:
                 raise ValueError('Diagnostic requires exactly two candidates with at least three tokens each')
-            scores = observer.scores(messages, candidates)
-            reference = reference_observer_scores(observer, messages, candidates)
+            scores = forward.scores(messages, candidates)
+            reference = reference_forward_scores(forward, messages, candidates)
             max_difference = float(np.max(np.abs(scores - reference)))
             if not np.isfinite(scores).all() or not np.isfinite(reference).all():
                 raise ValueError('Non-finite scores in cached or reference calculation')
             np.testing.assert_allclose(scores, reference, rtol=1e-4, atol=1e-4)
             # A separate context call must also be independent of candidate order.
-            reversed_scores = observer.scores(messages, candidates[::-1])[::-1]
+            reversed_scores = forward.scores(messages, candidates[::-1])[::-1]
             np.testing.assert_allclose(scores, reversed_scores, rtol=1e-4, atol=1e-4)
         except Exception as exc:
             message = str(exc)
@@ -311,7 +311,7 @@ def check_cache(argv=None) -> int:
             message = ' '.join(message.split())[:600]
             error = f'{type(exc).__name__}: {message}'
     if error is None:
-        print('HFObserver multi-token scoring: OK')
+        print('HFForwardScorer multi-token scoring: OK')
     else:
         print(f'FAILED: {error}')
     print('Max abs difference (cached vs full forward): ' + (

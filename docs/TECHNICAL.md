@@ -2,8 +2,8 @@
 
 ## Package and commands
 
-All metric implementations are in `promptwork`. Observer-UIG has been moved out
-of the retired `demo-andrii/pwmeter` subproject into one `observer.py`. A single
+All metric implementations are in `promptwork`. Forward Influence has been moved out
+of the retired `demo-andrii/pwmeter` subproject into one `forward.py`. A single
 `pyproject.toml` declares NumPy and the `dev`, `data`, `neural`, `analysis` extras;
 the older `st` extra remains an embedding-only installation alias.
 
@@ -16,7 +16,7 @@ promptwork/
     core.py               Woodbury update and slow test oracle
     scoring.py            IGConfig and dialogue-level scoring
     segment.py            evidence segmentation
-  observer.py             candidates, observers, formulas and turn analysis
+  forward.py             candidates, forwards, formulas and turn analysis
   hindsight/
     __init__.py
     interactions.py       x/y/o extraction, indices, null pairing
@@ -49,21 +49,21 @@ and reference ZIPs are local artifacts, not source to package or commit.
 ```sh
 python -m promptwork --help
 python -m promptwork prepare --help
-python -m promptwork score --axes gaussian --help
-python -m promptwork score --axes observer --help
+python -m promptwork score --axes information-gain --help
+python -m promptwork score --axes forward --help
 python -m promptwork score --axes hindsight --help
 python -m promptwork controls --help
 python -m promptwork summarize --help
 python -m promptwork compare --help
-python -m promptwork check-observer --help
+python -m promptwork check-forward --help
 ```
 
 The dispatcher imports the requested command lazily. `hindsight/cli.py` contains
 argument handling, not another implementation of the metric. Old examples/
 compatibility wrappers, shell runners, separate summarizer scripts and the
-standalone observer demo are retired. New scoring runs use the common CLI.
+standalone forward demo are retired. New scoring runs use the common CLI.
 
-## Gaussian information gain
+## Information Gain (Gaussian)
 
 State is one covariance Sigma shared in dialogue order, with
 Sigma_0 = sigma0_sq * I. Evidence chunk embeddings are z_i, anchor embedding q.
@@ -93,7 +93,7 @@ user_relevance='none'. No formula or default changed in the package migration.
 - `user_only`: user evidence only; assistant text can still be a relevance anchor.
 - `assistant_only`: assistant evidence only; users receive zero gain.
 
-score_dialogue() returns DialogueScore(turns), with only index, role and ig per
+score_dialogue() returns DialogueScore(turns), with only index, role and information_gain_nats per
 TurnScore. Input indices and supported roles are preserved; disabled and empty
 turns have zero gain. Chunk counts, weights, cumulative gains, dialogue totals,
 by_role() and user_share are no longer returned. Segmentation and relevance
@@ -119,12 +119,17 @@ comparability across languages/scripts. HashingEmbedder is deterministic signed
 CRC32 feature hashing of lowercase word tokens, L2-normalized, zero on empty text;
 it has no semantic validity.
 
-## Observer-UIG
+## Forward Influence
 
-The observer scores candidate answers after each conversation prefix, then applies
+The CLI axis is forward and its implementation is forward.py. This naming step
+preserves the candidate-relative UIG formula. Its column is temporarily
+forward_bits, not bits per token. Removing candidate softmax and moving averaging
+to the token log-ratios is a separate subsequent change.
+
+The forward scores candidate answers after each conversation prefix, then applies
 softmax with the configured temperature. UIG = log2 P_after(z*) - log2 P_before(z*).
 The public analyze() result is a DataFrame with only turn (1-based user count)
-and UIG_bits. The first user message defines the task and receives an empty UIG.
+and forward_bits. The first user message defines the task and receives an empty UIG.
 Subsequent user gains retain the existing formula and normalization. Only the two
 prefixes around each scored user message are evaluated; assistant-after-user
 prefixes and their former diagnostics are no longer scored or exported.
@@ -136,9 +141,9 @@ default 300 characters. z* indexes the actual last nonempty assistant answer,
 including when it repeats an earlier candidate (A,B,A -> reference A). Fixtures
 use their explicit candidates/gold reference. A final logged reply is a proxy,
 not independent factual ground truth. Conversations without two candidates are
-ineligible for observer scoring.
+ineligible for forward scoring.
 
-HFObserver uses the chat template with enable_thinking=False (TypeError fallback),
+HFForwardScorer uses the chat template with enable_thinking=False (TypeError fallback),
 a final probe, add_special_tokens=False and left truncation (default 3000 tokens).
 It caches the prompt, scores candidate tokens, and restores the cache by a negative
 removal count. Candidate log-probs use sum or mean normalization; the pipeline
@@ -147,9 +152,9 @@ to float32 before log-softmax. Float32 preflight checks a full-forward oracle an
 candidate-order independence; other dtypes explicitly skip that check. Non-finite
 scores abort with the conversation id, without quoting dataset text.
 
-KeywordObserver is an offline test double, not a neural substitute.
+KeywordForwardScorer is an offline test double, not a neural substitute.
 
-## Hindsight axis
+## Hindsight Influence
 
 For logged response y and user follow-up o, with preceding history x:
 
@@ -227,17 +232,17 @@ the chosen set; numeric values depend on model/dtype/hardware/library versions.
 Gaussian-only keeps seven configs: both/user_only x none/first_user/
 previous_assistant, plus assistant_only with keep_short_turns=False. Defaults:
 25 per language, top 5 languages, seed 42, 4–20 messages. Standalone hindsight uses
-the same base selection defaults. Joint/observer runs preserve candidate-eligible
+the same base selection defaults. Joint/forward runs preserve candidate-eligible
 selection, limit=200, seed=0, select=random, screen_top=20; fixtures judge all four
 candidate scenarios. Joint runs use one IGConfig, default both/none. Explicitly
 record flags when comparing runs: identical CLI names do not remove eligibility
 or legacy default differences across standalone paths.
 
-With Gaussian+observer, Gaussian scores every selected conversation. all/random/top
-chooses observer-judged conversations; top ranks the sum of user sem_bits excluding
+With Gaussian+forward, Gaussian scores every selected conversation. all/random/top
+chooses forward-judged conversations; top ranks the sum of user information_gain_bits excluding
 the first user. Hindsight runs only on those judged conversations, sharing the
-observer's exact loaded model/tokenizer. Gaussian+hindsight without observer scores
-the selected set directly, without candidate eligibility or observer screening.
+forward's exact loaded model/tokenizer. Gaussian+hindsight without forward scores
+the selected set directly, without candidate eligibility or forward screening.
 To compare all three axes on the same turns, use a joint run.
 
 Pinned preparation:
@@ -266,19 +271,24 @@ prepared file bytes/checksums are unchanged by the package reorganization.
 models.py owns pinned cache lookup, local-only language model loading, device,
 dtype, seed and embedding preparation. Neural imports are lazy. Language models
 load in eval mode; all scoring uses no_grad. Embeddings stay float32, L2-normalized,
-batch size 32 by default (--embed-batch-size 1 for small GPUs). Joint observer dtype
+batch size 32 by default (--embed-batch-size 1 for small GPUs). Joint forward dtype
 is float32 by default, auto device CUDA then MPS then CPU. Standalone hindsight
 retains its MPS/CPU default and float32; explicit CUDA/dtype are supported.
 Model caching is manual: prepare models --config CONFIG --download enables it;
 without --download that command only checks cache. Scoring never downloads models.
 
+CLI axes are information-gain, forward and hindsight. Model flags are --model
+and --model-revision (shared by the two model-based axes); embedding flags remain
+--embed-model and --embed-revision. Old axis identifiers and model flag names are
+not aliases. The model snapshots and numerical defaults have not changed.
+
 All scoring commands write numeric-only turns.csv with conversation_id, source,
 language, msg_index, user_turn_no, config and axis columns. Common columns include
-sem_bits, UIG_bits, hs_mean_A_bits and hs_mean_abs_A_bits; unavailable axes/turns
+information_gain_bits, forward_bits, hindsight_bits_per_token and hindsight_abs_bits_per_token; unavailable axes/turns
 have empty fields. Neither Gaussian nor hindsight adds diagnostic score columns.
 Keys include config for the Gaussian-only comparison grid, which retains its seven
 configurations. Gaussian canonical gains use unrounded values. The Gaussian-only
-stdout summary reports mean/median user-turn sem_bits per language and config,
+stdout summary reports mean/median user-turn information_gain_bits per language and config,
 without dialogue totals, user_share, cumulative gain or relevance-filter counts.
 
 Gaussian-only scoring writes turns.csv, selected_hashes.txt and run_manifest.json
@@ -306,11 +316,12 @@ values retain their existing definition.
 
 ```sh
 python -m promptwork compare OLD_RUN NEW_RUN
-python -m promptwork check-observer --device cpu
+python -m promptwork check-forward --device cpu
 ```
 
-Comparison checks combined sem_bits/UIG_bits within absolute 1e-4, including
-matching missing values. It does not compare removed labels.
+Comparison checks combined information_gain_bits/forward_bits within absolute 1e-4,
+including matching missing values. Both runs must use the current column names;
+historical CSVs and manifests are left unchanged by the rename. It does not compare removed labels.
 Cache checking is a manual neural diagnostic, not part of routine toy execution.
 No real models were run during the refactor. The Colab notebook keeps the earlier
 200-line prepared input windows, then --limit 200 --select top --screen-top 20
@@ -345,14 +356,14 @@ its fixed criterion remain available during the scoring refactor.
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m pytest -q
 ```
 
-All tests are in tests/, including observer UIG and output-schema checks. Tests use
+All tests are in tests/, including forward UIG and output-schema checks. Tests use
 random arrays, synthetic parquet, fixtures, fake backends and locally initialized
 tiny models; no pretrained weights or network downloads. Cached-tokenizer checks
 skip if unavailable. Core checks cover Woodbury/reference agreement, monotonicity,
 telescoping and zero updates; orchestration checks cover privacy, selection,
 all axis subsets, dtype/batch plumbing, cache restoration, common keys and resume.
 
-Completed: one CLI, observer migration, one candidate builder, one pyproject,
+Completed: one CLI, forward migration, one candidate builder, one pyproject,
 shared model loading, retirement of wrappers/runners, common turn export and
 summaries. Old internal import paths moved; the public top-level Gaussian API stays.
 

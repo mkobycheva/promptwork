@@ -6,7 +6,7 @@ import sys
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__, usage='python -m promptwork COMMAND [flags]')
-    parser.add_argument('command', choices=('prepare','score','controls','summarize','check-observer','compare'))
+    parser.add_argument('command', choices=('prepare','score','controls','summarize','check-forward','compare'))
     if not argv or argv[0] in ('-h','--help'):
         parser.print_help()
         return 0
@@ -26,18 +26,18 @@ def main(argv=None):
         return import_module('.loaders.'+sources[rest[0]],'promptwork').main(rest[1:])
     if command == 'score':
         axes_parser = argparse.ArgumentParser(add_help=False)
-        axes_parser.add_argument('--axes',default='gaussian,observer')
+        axes_parser.add_argument('--axes',default='information-gain,forward')
         axes, remaining = axes_parser.parse_known_args(rest)
         chosen = axes.axes.split(',')
-        if len(set(chosen)) != len(chosen) or not set(chosen) <= {'gaussian','observer','hindsight'}:
-            parser.error('--axes is a comma-separated subset of gaussian,observer,hindsight')
-        if set(chosen) == {'gaussian'}:
-            from .pipeline import gaussian_main
+        if len(set(chosen)) != len(chosen) or not set(chosen) <= {'information-gain','forward','hindsight'}:
+            parser.error('--axes is a comma-separated subset of information-gain,forward,hindsight')
+        if set(chosen) == {'information-gain'}:
+            from .pipeline import information_gain_main
             if not any(a=='--run-dir' or a.startswith('--run-dir=') for a in remaining) and not any(a in ('--help','-h') for a in remaining):
                 from datetime import datetime,timezone
                 remaining += ['--run-dir','results/'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')]
             from .reporting import run_logged
-            return run_logged(gaussian_main,remaining)
+            return run_logged(information_gain_main,remaining)
         if set(chosen) == {'hindsight'}:
             from .hindsight.cli import main as score_hindsight
             from .reporting import run_logged
@@ -50,8 +50,8 @@ def main(argv=None):
     if command == 'summarize':
         from .reporting import main as summarize
         return summarize(rest)
-    if command == 'check-observer':
-        from .observer import check_cache
+    if command == 'check-forward':
+        from .forward import check_cache
         return check_cache(rest)
     if command == 'compare':
         from .reporting import compare_main

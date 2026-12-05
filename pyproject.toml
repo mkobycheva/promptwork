@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "promptwork"
 version = "0.1.0"
-description = "Gaussian, observer-UIG and hindsight measurements for dialogues"
+description = "Information gain, forward influence and hindsight influence for dialogues"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
 

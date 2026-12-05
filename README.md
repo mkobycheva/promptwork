@@ -1,8 +1,8 @@
 # PROMPTWORK
 
 PROMPTWORK measures user contributions in multi-turn dialogues along three axes:
-Gaussian information gain (embedding novelty), observer-UIG (movement toward a
-reference answer), and hindsight (how a follow-up changes a model's assessment of
+Information Gain (Gaussian embedding novelty), Forward Influence (movement toward a
+reference answer), and Hindsight Influence (how a follow-up changes a model's assessment of
 the preceding answer). They measure different quantities; none alone establishes
 correctness or the value of a user's contribution.
 
@@ -26,15 +26,15 @@ are declared only in `pyproject.toml`.
 ## Offline first run
 
 ```sh
-python -m promptwork score --axes gaussian --toy --no-text --run-dir results/gaussian-toy
-python -m promptwork score --axes observer --toy --no-text --run-dir results/observer-toy
-python -m promptwork score --axes gaussian,observer,hindsight --toy --no-text --run-dir results/three-toy
+python -m promptwork score --axes information-gain --toy --no-text --run-dir results/information-gain-toy
+python -m promptwork score --axes forward --toy --no-text --run-dir results/forward-toy
+python -m promptwork score --axes information-gain,forward,hindsight --toy --no-text --run-dir results/three-toy
 python -m promptwork summarize results/three-toy
 ```
 
-Toy embedding/observer/backends demonstrate execution only; their numbers have no
+Toy embedding/forward/backends demonstrate execution only; their numbers have no
 semantic interpretation. Use a new run directory, or `--resume` for a matching
-completed scoring run. The default score command selects Gaussian + observer;
+completed scoring run. The default score command selects Information Gain + Forward;
 `--axes` explicitly selects any nonempty subset. The Gaussian-only command keeps
 the existing seven-config comparison; joint runs use one `IGConfig`.
 
@@ -49,12 +49,12 @@ turns = [
 ]
 result = score_dialogue(turns, HashingEmbedder(), IGConfig())
 for turn in result.turns:
-    print(turn.index, turn.role, turn.ig)  # IG for this turn, in nats
+    print(turn.index, turn.role, turn.information_gain_nats)  # IG for this turn, in nats
 ```
 
 Gaussian results contain only turn index, role and IG; dialogue totals, role
 shares and chunk diagnostics are no longer returned. The implementation is under
-`promptwork.gaussian`; observer-UIG lives in `promptwork.observer`.
+`promptwork.gaussian`; Forward Influence lives in `promptwork.forward`.
 
 ## Prepared data and real scoring
 
@@ -78,14 +78,15 @@ See the [pilot instructions](docs/COMBINED_PILOT.md) for a complete scoring comm
 `turns.csv` has shared conversation/message keys and numeric axis columns.
 The Gaussian runner writes only this score table, without separate dialogue
 scores, chunk statistics or cumulative gains.
-Observer outputs contain only UIG, without automatic labels or auxiliary
-diagnostics. The initial user turn has an empty UIG. Figures (`axes.png` and
+Forward outputs contain only `forward_bits`, without automatic labels or auxiliary
+diagnostics. `forward_bits` still uses the candidate-relative formula at this
+rename-only stage; the token-ratio change follows separately. The initial user turn has no Forward score. Figures (`axes.png` and
 `three_axes.png`) are plain numeric scatter plots without category thresholds.
 Hindsight retains signed `mean_A` and absolute `mean_abs_A` (the shared table
-uses their `_bits` conversions). Null controls and auxiliary hindsight metrics
-have been removed; the template and the two retained formulas are unchanged.
-Selected-dialogue JSONL still contains text and must stay local. Exact dialogue selection is reproducible; floating-point results
-can differ across hardware, dtype and library versions.
+uses `hindsight_bits_per_token` and `hindsight_abs_bits_per_token`).
+Null controls and auxiliary hindsight metrics have been removed; the template and the two retained formulas are unchanged.
+Selected-dialogue JSONL still contains text and must stay local. Exact dialogue
+selection is reproducible; floating-point results can differ across hardware, dtype and library versions.
 
 ## Synthetic hindsight control
 
@@ -104,7 +105,7 @@ shared correct final answer, for comparing the axes on the same synthetic inputs
 ## Layout and work left
 
 - `promptwork/gaussian/`: Gaussian posterior, weighting and segmentation.
-- `promptwork/observer.py`: candidate scoring and per-user-turn UIG.
+- `promptwork/forward.py`: candidate scoring and per-user-turn UIG.
 - `promptwork/hindsight/`: token scoring, interactions and synthetic controls.
 - `promptwork/loaders/`: schema, streaming reader, selection and pinned sources.
 - `promptwork/models.py`: common offline model loading.

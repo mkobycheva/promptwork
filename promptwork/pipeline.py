@@ -1,6 +1,6 @@
 """Shared file-scoring orchestration; formulas remain in the axis modules.
 
-Use python -m promptwork score --axes gaussian,observer[,hindsight].
+Use python -m promptwork score --axes information-gain,forward[,hindsight].
 --limit is a random eligible sample size, not a prefix. The final assistant
 candidate is a reference proxy, not verified truth. Outputs are numeric axis
 scores without automatic labels or category thresholds.
@@ -26,12 +26,12 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 from . import HashingEmbedder, IGConfig, score_dialogue
-from .observer import (Candidate, KeywordObserver, HFObserver,
-    checked_analyze, validate_observer, reference_observer_scores, NonFiniteScores,
+from .forward import (Candidate, KeywordForwardScorer, HFForwardScorer,
+    checked_analyze, validate_forward, reference_forward_scores, NonFiniteScores,
     candidates_for_messages)
-from .loaders.selection import select_for_observer as select_jsonl
+from .loaders.selection import select_for_forward as select_jsonl
 from .reporting import (sha256_file, write_json, source_provenance, versions, Tee,
-    rank_correlation, hindsight_summary, HS_COLUMNS, write_turns, resume_completed)
+    rank_correlation, hindsight_summary, HINDSIGHT_COLUMNS, write_turns, resume_completed)
 from .models import cached_snapshot, load_language_model, load_embedder, device_name
 from .embedders import AuditedEmbedder
 from .plotting import plot, plot_three_axes
@@ -54,25 +54,25 @@ def load_scenarios():
 
 
 # ------------------------------------------------------------------ 2. screen
-def semantic_gain(conv, embedder, config):
+def information_gain(conv, embedder, config):
     """Return message index -> user-turn Gaussian IG in bits."""
     res = score_dialogue(conv["messages"], embedder, config)
-    return {t.index: t.ig * NATS_TO_BITS for t in res.turns if t.role == "user"}
+    return {t.index: t.information_gain_nats * NATS_TO_BITS for t in res.turns if t.role == "user"}
 
 
-def screen_score(conv, sem):
-    """Priority: total user sem_bits excluding the first user message."""
+def screen_score(conv, gains):
+    """Priority: total user information_gain_bits excluding the first user message."""
     users = [k for k, m in enumerate(conv["messages"]) if m["role"] == "user"][1:]
-    return sum(sem.get(k, 0.0) for k in users)
+    return sum(gains.get(k, 0.0) for k in users)
 
 
-COLUMNS = ["conversation", "language", "turn", "sem_bits", "UIG_bits"]
+COLUMNS = ["conversation", "language", "turn", "information_gain_bits", "forward_bits"]
 
 
 def parse_args(argv=None, axes=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", help="Experiment JSON; CLI flags override it")
-    ap.add_argument("--hindsight", action="store_true", help="Measure hindsight on observer-judged conversations only")
+    ap.add_argument("--hindsight", action="store_true", help="Measure hindsight on forward-judged conversations only")
     ap.add_argument("--real", action="store_true", help="use cached pinned neural models; no downloads")
     ap.add_argument("--jsonl", "--input", dest="jsonl", help="Prepared local JSONL")
     ap.add_argument("--language", "--languages", dest="language", help="One explicit language for JSONL; case-insensitive")
@@ -85,12 +85,12 @@ def parse_args(argv=None, axes=None):
     ap.add_argument("--embed-batch-size", type=int, default=32)
     ap.add_argument("--embed-model", default="Qwen/Qwen3-Embedding-0.6B")
     ap.add_argument("--embed-revision", default="97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3")
-    ap.add_argument("--observer-model", "--model", dest="observer_model", default="Qwen/Qwen2.5-0.5B-Instruct")
-    ap.add_argument("--observer-revision", default="7ae557604adf67be50417f59c2c2f167def9a775")
+    ap.add_argument("--model", default="Qwen/Qwen2.5-0.5B-Instruct")
+    ap.add_argument("--model-revision", default="7ae557604adf67be50417f59c2c2f167def9a775")
     ap.add_argument("--length-norm", choices=("sum", "mean"), default="mean")
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
-    ap.add_argument("--dtype", choices=("float32", "float16", "bfloat16"), default="float32", help="Observer precision; embedding model stays float32")
+    ap.add_argument("--dtype", choices=("float32", "float16", "bfloat16"), default="float32", help="Language model precision; embedding model stays float32")
     ap.add_argument("--max-seq-length", type=int, default=512)
     ap.add_argument("--max-context-tokens", type=int, default=3000)
     ap.add_argument("--candidate-max-chars", type=int, default=300)
@@ -107,13 +107,13 @@ def parse_args(argv=None, axes=None):
             ap.error(f"Unknown config keys: {sorted(set(config) - allowed)}")
     ap.set_defaults(**{"input_sha256": None, "ig_config": {}, **config})
     args = ap.parse_args(argv)
-    args.axes = list(axes or ('gaussian','observer'))
+    args.axes = list(axes or ('information-gain','forward'))
     if args.hindsight and 'hindsight' not in args.axes:
         args.axes.append('hindsight')
     args.hindsight = 'hindsight' in args.axes
     if args.toy:
         args.real = False
-    if args.select == 'top' and 'gaussian' not in args.axes:
+    if args.select == 'top' and 'information-gain' not in args.axes:
         ap.error('--select top requires the Gaussian axis')
     if min(args.embed_batch_size, args.limit, args.screen_top, args.max_seq_length, args.max_context_tokens, args.candidate_max_chars) < 1:
         ap.error("Sample sizes and token/character limits must be positive")
@@ -131,8 +131,8 @@ def parse_args(argv=None, axes=None):
 
 
 def run_experiment(args, out_dir, manifest):
-    if 'observer' not in args.axes:
-        return score_without_observer(args,out_dir,manifest)
+    if 'forward' not in args.axes:
+        return score_without_forward(args,out_dir,manifest)
     config = IGConfig(**args.ig_config)
     if args.jsonl:
         input_path = Path(args.jsonl)
@@ -169,17 +169,17 @@ def run_experiment(args, out_dir, manifest):
     manifest["selected_input_sha256"] = sha256_file(out_dir / "selected_dialogues.jsonl")
     write_json(out_dir / "run_manifest.json", manifest)
     if args.real:
-        base, observer, model_info = real_models(args)
+        base, forward, model_info = real_models(args)
         manifest["models"] = model_info
     else:
-        base, observer = (HashingEmbedder() if "gaussian" in args.axes else None), KeywordObserver()
-        manifest["models"] = {"embedder": "HashingEmbedder", "observer": "KeywordObserver", "toy": True}
-        print("toy mode: HashingEmbedder + KeywordObserver (numbers only show the pipeline runs)")
+        base, forward = (HashingEmbedder() if "information-gain" in args.axes else None), KeywordForwardScorer()
+        manifest["models"] = {"embedder": "HashingEmbedder", "forward": "KeywordForwardScorer", "toy": True}
+        print("toy mode: HashingEmbedder + KeywordForwardScorer (numbers only show the pipeline runs)")
     embedder = AuditedEmbedder(base, args.max_seq_length) if base is not None else None
     for c in convs:
-        c["sem"] = (semantic_gain(c, embedder, config) if "gaussian" in args.axes else
+        c["gains"] = (information_gain(c, embedder, config) if "information-gain" in args.axes else
                     {i: float("nan") for i,m in enumerate(c["messages"]) if m["role"] == "user"})
-        c["priority"] = screen_score(c, c["sem"])
+        c["priority"] = screen_score(c, c["gains"])
     if not args.jsonl or args.select == "all":
         chosen = convs
     elif args.select == "top":
@@ -189,7 +189,7 @@ def run_experiment(args, out_dir, manifest):
     judged = {c["id"] for c in chosen}
     manifest["judged_hashes"] = [c["id"] for c in chosen]
     screened = [{"conversation": c["id"], "language": c["language"], "turn": turn,
-                 "sem_bits": c["sem"][k], "judged": c["id"] in judged}
+                 "information_gain_bits": c["gains"][k], "judged": c["id"] in judged}
                 for c in convs
                 for turn, k in enumerate((i for i, m in enumerate(c["messages"]) if m["role"] == "user"), 1)]
     pd.DataFrame(screened).to_csv(out_dir / "screened_turns.csv", index=False)
@@ -201,9 +201,9 @@ def run_experiment(args, out_dir, manifest):
     rows = []
     for index, c in enumerate(chosen, 1):
         print(f'judging {index}/{len(chosen)}: {c["id"]}', flush=True)
-        df = checked_analyze(c["messages"], c["candidates"], c["z"], observer, c["id"])
+        df = checked_analyze(c["messages"], c["candidates"], c["z"], forward, c["id"])
         user_idx = [k for k, m in enumerate(c["messages"]) if m["role"] == "user"]
-        df["sem_bits"] = [c["sem"][k] for k in user_idx]
+        df["information_gain_bits"] = [c["gains"][k] for k in user_idx]
         df.insert(0, "conversation", c["id"])
         df.insert(1, "language", c["language"])
         rows.append(df[COLUMNS])
@@ -211,17 +211,17 @@ def run_experiment(args, out_dir, manifest):
         write_json(out_dir / "run_manifest.json", manifest)
     df = pd.concat(rows, ignore_index=True)
     if args.hindsight:
-        values, hs_info = hindsight_for_judged(chosen, observer, args.real)
-        for j, name in enumerate(HS_COLUMNS):
-            df[name] = [values.get((str(row.conversation),int(row.turn)),[None]*len(HS_COLUMNS))[j]
+        values, hs_info = hindsight_for_judged(chosen, forward, args.real)
+        for j, name in enumerate(HINDSIGHT_COLUMNS):
+            df[name] = [values.get((str(row.conversation),int(row.turn)),[None]*len(HINDSIGHT_COLUMNS))[j]
                         for row in df.itertuples()]
         hs_info['summary'] = hindsight_summary(df)
         models = manifest['models']
         hs_info['runtime'] = {'dtype':args.dtype if args.real else 'fake',
-            'device':models.get('observer',{}).get('device') if args.real else 'cpu',
+            'device':models.get('forward',{}).get('device') if args.real else 'cpu',
             'gpu_name':models.get('cuda_device'), 'torch':manifest['versions']['torch'],
             'transformers':manifest['versions']['transformers'],
-            'observer_model_path':models.get('observer',{}).get('snapshot_path') if args.real else None,
+            'model_path':models.get('forward',{}).get('snapshot_path') if args.real else None,
             'embedding_model_path':(models.get('embedder') or {}).get('snapshot_path') if args.real else None}
         manifest['hindsight'] = hs_info
         write_json(out_dir / 'run_manifest.json', manifest)
@@ -230,10 +230,10 @@ def run_experiment(args, out_dir, manifest):
     with pd.option_context("display.width", 220, "display.max_colwidth", 50,
                            "display.float_format", "{:.2f}".format):
         print(df.to_string(index=False))
-    rho = rank_correlation(df['sem_bits'], df['UIG_bits'])
-    print(f"Spearman(sem_bits, UIG_bits) = {rho}")
+    rho = rank_correlation(df['information_gain_bits'], df['forward_bits'])
+    print(f"Spearman(information_gain_bits, forward_bits) = {rho}")
     manifest["spearman"] = rho
-    if "gaussian" in args.axes:
+    if "information-gain" in args.axes:
         plot(df, out_dir)
         if args.hindsight:
             plot_three_axes(df, out_dir)
@@ -297,44 +297,44 @@ def real_models(args):
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     import torch
     device = device_name(args.device)
-    embed_path = cached_snapshot(args.embed_model, args.embed_revision) if "gaussian" in getattr(args, "axes", ("gaussian","observer")) else None
-    observer_path = cached_snapshot(args.observer_model, args.observer_revision)
+    embed_path = cached_snapshot(args.embed_model, args.embed_revision) if "information-gain" in getattr(args, "axes", ("information-gain","forward")) else None
+    forward_path = cached_snapshot(args.model, args.model_revision)
     embedder = (load_embedder(embed_path, device=device,
         batch_size=getattr(args, 'embed_batch_size', 32), max_seq_length=args.max_seq_length)
         if embed_path is not None else None)
-    model, tokenizer = load_language_model(observer_path, device=device, dtype=args.dtype, seed=args.seed)
-    observer = HFObserver.from_loaded_model(model, tokenizer, length_norm=args.length_norm,
+    model, tokenizer = load_language_model(forward_path, device=device, dtype=args.dtype, seed=args.seed)
+    forward = HFForwardScorer.from_loaded_model(model, tokenizer, length_norm=args.length_norm,
                                             max_context_tokens=args.max_context_tokens)
-    observer.temperature = args.temperature
+    forward.temperature = args.temperature
     if args.dtype == 'float32':
-        preflight = validate_observer(observer)
+        preflight = validate_forward(forward)
     else:
-        print('Observer preflight skipped for non-float32 weights.')
+        print('ForwardScorer preflight skipped for non-float32 weights.')
         preflight = {'skipped': True, 'reason': 'non-float32 weights'}
-    return embedder, observer, {
+    return embedder, forward, {
         'embedder': {'repo': args.embed_model, 'revision': args.embed_revision, 'snapshot_path': embed_path,
                      'dtype': str(next(embedder.model.parameters()).dtype), 'device': str(embedder.model.device),
                      'batch_size': getattr(args, 'embed_batch_size', 32),
                      'normalize_embeddings': True, 'max_seq_length': args.max_seq_length,
                      'prompt_name': None} if embedder is not None else None,
-        'observer': {'repo': args.observer_model, 'revision': args.observer_revision, 'snapshot_path': observer_path,
-                     'dtype': str(next(observer.model.parameters()).dtype), 'device': device,
+        'forward': {'repo': args.model, 'revision': args.model_revision, 'snapshot_path': forward_path,
+                     'dtype': str(next(forward.model.parameters()).dtype), 'device': device,
                      'length_norm': args.length_norm, 'temperature': args.temperature,
-                     'max_context_tokens': args.max_context_tokens, 'probe': observer.probe,
-                     'tokenizer_class': type(observer.tok).__name__,
-                     'chat_template_sha256': hashlib.sha256((observer.tok.chat_template or '').encode()).hexdigest()},
-        'observer_preflight': preflight,
+                     'max_context_tokens': args.max_context_tokens, 'probe': forward.probe,
+                     'tokenizer_class': type(forward.tok).__name__,
+                     'chat_template_sha256': hashlib.sha256((forward.tok.chat_template or '').encode()).hexdigest()},
+        'forward_preflight': preflight,
         'cuda_device': torch.cuda.get_device_name() if device == 'cuda' else None,
     }
 
 
-def hindsight_for_judged(conversations, observer, real):
+def hindsight_for_judged(conversations, forward, real):
     from promptwork.hindsight import extract_interactions, score_interactions, FakeBackend, HFBackend
     from promptwork.hindsight.scorer import HINDSIGHT_TEMPLATE
     histories = [{'id':c['id'],'source':c.get('source','fixture'),
                   'language':c['language'],'turns':c['messages']} for c in conversations]
     interactions = extract_interactions(histories, k_messages=5)
-    backend = HFBackend.from_loaded_model(observer.model, observer.tok) if real else FakeBackend()
+    backend = HFBackend.from_loaded_model(forward.model, forward.tok) if real else FakeBackend()
     scored = score_interactions(interactions, backend, batch_size=1)
     values = {(row['id'], row['user_turn_no']): [row['mean_A_bits'], row['mean_abs_A_bits']]
               for row in scored}
@@ -345,8 +345,8 @@ def hindsight_for_judged(conversations, observer, real):
 
 
 
-def score_without_observer(args, out_dir, manifest):
-    """Gaussian + hindsight without candidate construction or observer judgments."""
+def score_without_forward(args, out_dir, manifest):
+    """Gaussian + hindsight without candidate construction or forward judgments."""
     from .loaders import read_jsonl
     from .loaders.selection import select_dialogues
     from .hindsight import HFBackend, FakeBackend, extract_interactions, score_interactions
@@ -372,7 +372,7 @@ def score_without_observer(args, out_dir, manifest):
         embed_path = cached_snapshot(args.embed_model,args.embed_revision)
         base = load_embedder(embed_path,device=device,batch_size=args.embed_batch_size,
                              max_seq_length=args.max_seq_length)
-        path = cached_snapshot(args.observer_model,args.observer_revision)
+        path = cached_snapshot(args.model,args.model_revision)
         model,tokenizer = load_language_model(path,device=device,dtype=args.dtype,seed=args.seed)
         backend = HFBackend.from_loaded_model(model,tokenizer)
         manifest['models'] = {'embedder':{'snapshot_path':embed_path,'batch_size':args.embed_batch_size},
@@ -389,7 +389,7 @@ def score_without_observer(args, out_dir, manifest):
             user_no+=1
             canonical.append({'conversation_id':conversation['id'],'source':conversation['source'],
                 'language':conversation['language'],'msg_index':turn.index,'user_turn_no':user_no,
-                'config':'default','sem_bits':turn.ig*NATS_TO_BITS})
+                'config':'default','information_gain_bits':turn.information_gain_nats*NATS_TO_BITS})
     # Both axes score the selected set; no separate candidate-based screening.
     interactions = extract_interactions(conversations,5)
     rows = score_interactions(interactions,backend,batch_size=1)
@@ -397,7 +397,7 @@ def score_without_observer(args, out_dir, manifest):
     for row in canonical:
         hs=lookup.get((row['conversation_id'],row['user_turn_no']))
         if hs:
-            row.update(hs_mean_A_bits=hs['mean_A_bits'],hs_mean_abs_A_bits=hs['mean_abs_A_bits'])
+            row.update(hindsight_bits_per_token=hs['mean_A_bits'],hindsight_abs_bits_per_token=hs['mean_abs_A_bits'])
     write_turns(out_dir,canonical)
     manifest['embedding_norms'] = embedder.stats()
     print(f'Scored {len(conversations)} conversations; {len(canonical)} user turns; {len(rows)} hindsight interactions.')
@@ -419,7 +419,7 @@ class CachingEmbedder:
         return np.stack([self.cache[text] for text in texts])
 
 
-def gaussian_main(argv=None):
+def information_gain_main(argv=None):
     parser = argparse.ArgumentParser(description='Score local WildChat JSONL by language.')
     parser.add_argument('--input', help='Prepared JSONL; required unless --toy')
     parser.add_argument('--toy', action='store_true')
@@ -485,10 +485,10 @@ def gaussian_main(argv=None):
                 if turn.role != 'user':
                     continue
                 user_no += 1
-                bits = turn.ig / np.log(2)
+                bits = turn.information_gain_nats / np.log(2)
                 canonical.append({'conversation_id':conv_id,'source':row['source'],
                     'language':language,'msg_index':turn.index,'user_turn_no':user_no,
-                    'config':name,'sem_bits':bits})
+                    'config':name,'information_gain_bits':bits})
                 summary[language, name].append(bits)
         for vec in embedder.cache.values():
             norm = float(np.linalg.norm(vec))
@@ -507,12 +507,12 @@ def gaussian_main(argv=None):
         for name in CONFIGS:
             values = summary[language, name]
             if values:
-                print(f'{language} | {name}: mean sem_bits={np.mean(values):.4f} '
-                      f'median sem_bits={np.median(values):.4f}')
+                print(f'{language} | {name}: mean information_gain_bits={np.mean(values):.4f} '
+                      f'median information_gain_bits={np.median(values):.4f}')
             else:
                 print(f'{language} | {name}: no user turns scored')
     write_turns(run_dir,canonical)
-    manifest = {'parameters':vars(args),'status':'completed','axes':['gaussian'],'wall_seconds':time.monotonic()-started,'input_path': str(input_path.resolve()), 'input_sha256': sha256_file(input_path),
+    manifest = {'parameters':vars(args),'status':'completed','axes':['information-gain'],'wall_seconds':time.monotonic()-started,'input_path': str(input_path.resolve()), 'input_sha256': sha256_file(input_path),
                 'languages_used': languages, 'n_per_language': args.n_per_language, 'seed': args.seed,
                 'filters': {'languages': args.languages, 'top_languages': args.top_languages,
                             'min_turns': args.min_turns, 'max_turns': args.max_turns},

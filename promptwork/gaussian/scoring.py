@@ -39,9 +39,9 @@ class IGConfig:
 
 @dataclass
 class TurnScore:
-    index: int              #position in output
+    index: int              #position in the input sequence
     role: str               #role (user, assistant)
-    ig: float               # turn information gain, in nats
+    information_gain_nats: float               # turn information gain, in nats
 
 
 @dataclass

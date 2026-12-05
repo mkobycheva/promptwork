@@ -184,7 +184,7 @@ def test_run_artifacts_and_language_grouping(monkeypatch, tmp_path, capsys):
     run_dir = tmp_path / 'run'
     monkeypatch.setattr(sys, 'argv', ['run', '--input', str(source), '--run-dir', str(run_dir),
                                     '--model', str(model_path), '--n-per-language', '2', '--no-text'])
-    runner.gaussian_main()
+    runner.information_gain_main()
     import csv
     with (run_dir / 'turns.csv').open() as stream:
         reader = csv.DictReader(stream)
@@ -197,7 +197,7 @@ def test_run_artifacts_and_language_grouping(monkeypatch, tmp_path, capsys):
     assert {row['language'] for row in turns} == {'English','Chinese','Ukrainian'}
     assert not {'n_chunks','n_active_chunks','mean_weight','ig_nats','cumulative_ig_nats',
                 'text_prefix','user_share','total'}.intersection(turns[0])
-    assert all(float(row['sem_bits']) >= 0 for row in turns)
+    assert all(float(row['information_gain_bits']) >= 0 for row in turns)
     assert manifest['input_sha256'] == runner.sha256_file(source)
     assert manifest['seed'] == 42 and manifest['n_per_language'] == 2
     assert len(manifest['configs']) == 7

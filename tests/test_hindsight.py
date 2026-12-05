@@ -267,7 +267,7 @@ def test_fake_csv_manifest_and_full_summary_integration(monkeypatch,tmp_path):
     load_summarizer().summarize(tmp_path)
     text=(tmp_path/'SUMMARY.md').read_text()
     assert 'Preflight: PASSED' in text and 'max abs difference' in text
-    assert 'Mean | Median' in text and 'hs_mean_A_bits' in text and 'hs_mean_abs_A_bits' in text
+    assert 'Mean | Median' in text and 'hindsight_bits_per_token' in text and 'hindsight_abs_bits_per_token' in text
     assert all(word not in text for word in ('specificity','bootstrap','AZB','signal','c00'))
 
 

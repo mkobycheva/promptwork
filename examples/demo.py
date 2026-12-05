@@ -30,7 +30,7 @@ def main():
         cells = []
         for result in results:
             t = result.turns[i]
-            cells.append(f'{t.ig:12.4f}')
+            cells.append(f'{t.information_gain_nats:12.4f}')
         print(f'{i}: {source["role"]:<16}' + ' | '.join(cells))
     state_modes = ['both', 'user_only']
     state_results = [results[0], score_dialogue(TURNS, embedder, IGConfig(state_roles='user_only'))]
@@ -38,7 +38,7 @@ def main():
     print(f'{"turn":<8}' + ' | '.join(f'{mode:>12}' for mode in state_modes))
     for both_turn, user_turn in zip(state_results[0].turns, state_results[1].turns):
         if both_turn.role == 'user':
-            print(f'{both_turn.index:<8}{both_turn.ig:12.4f} | {user_turn.ig:12.4f}')
+            print(f'{both_turn.index:<8}{both_turn.information_gain_nats:12.4f} | {user_turn.information_gain_nats:12.4f}')
 
 
 

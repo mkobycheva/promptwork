@@ -29,9 +29,9 @@ def test_novelty_determinism():
     turns = [turn('user', s) for s in ['apple pear orchard', 'apple pear orchard', 'invoice tax accounting']]
     a = score_dialogue(turns, HashingEmbedder())
     assert a == score_dialogue(turns, HashingEmbedder())
-    assert a.turns[1].ig < a.turns[2].ig
+    assert a.turns[1].information_gain_nats < a.turns[2].information_gain_nats
     assert set(asdict(a)) == {'turns'}
-    assert all(set(asdict(t)) == {'index','role','ig'} for t in a.turns)
+    assert all(set(asdict(t)) == {'index','role','information_gain_nats'} for t in a.turns)
 
 
 @pytest.mark.parametrize('mode', ['none', 'first_user', 'previous_assistant'])
@@ -49,7 +49,7 @@ def test_modes(mode, updates):
         assert weights[2] > weights[3]
     else:
         assert weights[3] > weights[4] and weights[4] == 0
-        assert result.turns[4].ig == 0
+        assert result.turns[4].information_gain_nats == 0
 
 
 def test_latest_anchor_and_consecutive_users(updates):
@@ -80,14 +80,14 @@ def test_assistant_weights_independent_and_paper_reference(updates):
     reference = ReferenceGaussianPosterior(32)
     for input_turn, scored in zip(turns, results[0].turns):
         if input_turn['role'] == 'user':
-            assert scored.ig == 0
+            assert scored.information_gain_nats == 0
             anchor = embedder.embed([input_turn['content']])[0]
         else:
             z = embedder.embed(split_evidence(input_turn['content'], keep_short_turns=False))
             cosine = (z @ anchor) / (np.linalg.norm(z, axis=1) * np.linalg.norm(anchor))
             w = np.maximum(0, cosine)
             w[w < config.eta] = 0
-            assert scored.ig == pytest.approx(reference.update(z, w / config.sigma_sq))
+            assert scored.information_gain_nats == pytest.approx(reference.update(z, w / config.sigma_sq))
 
 
 class SpyEmbedder:
@@ -113,11 +113,11 @@ def test_cutoff_beta_and_anchor_bypass(updates):
                              for t in texts])
     config = IGConfig(beta=2, eta=.05, min_chunk_chars=0, state_roles='assistant_only')
     result = score_dialogue([turn('user','anchor'), turn('assistant','weak')], Fixed(), config)
-    assert updates[-1].tolist() == [0] and result.turns[1].ig == 0
+    assert updates[-1].tolist() == [0] and result.turns[1].information_gain_nats == 0
     result = score_dialogue([turn('assistant','anchor')], Fixed(), replace(config, eta=1))
-    assert updates[-1].tolist() == [1 / config.sigma_sq] and result.turns[0].ig > 0
+    assert updates[-1].tolist() == [1 / config.sigma_sq] and result.turns[0].information_gain_nats > 0
     result = score_dialogue([turn('user','zero'), turn('assistant','anchor')], Fixed(), config)
-    assert all(t.ig == 0 for t in result.turns)
+    assert all(t.information_gain_nats == 0 for t in result.turns)
 
 
 def test_empty_and_lazy_import():
@@ -138,7 +138,7 @@ def test_user_none_multichunk_and_no_anchor_cutoff(updates):
              turn('user','Дякую, ок')]
     result = score_dialogue(turns, HashingEmbedder(16), IGConfig(eta=1))
     assert [a.tolist() for a in updates] == [[4.,4.],[4.]]
-    assert all(t.ig > 0 for t in result.turns)
+    assert all(t.information_gain_nats > 0 for t in result.turns)
 
 
 def test_assistant_anchor_is_latest_user_and_ignores_system(updates):
@@ -160,12 +160,12 @@ def test_user_only_disabled_assistants_do_not_update_state(updates):
              turn('assistant','First assistant sentence. Second assistant sentence.'),
              turn('user','invoice tax accounting')]
     result = score_dialogue(turns, HashingEmbedder(32), IGConfig(state_roles='user_only'))
-    assert result.turns[1].ig == 0 and len(updates) == 2
-    assert all(t.ig > 0 for t in result.turns if t.role == 'user')
+    assert result.turns[1].information_gain_nats == 0 and len(updates) == 2
+    assert all(t.information_gain_nats > 0 for t in result.turns if t.role == 'user')
     spy = SpyEmbedder()
     zero = score_dialogue([turn('assistant','Disabled assistant text')], spy,
                           IGConfig(state_roles='user_only'))
-    assert [t.ig for t in zero.turns] == [0] and spy.calls == []
+    assert [t.information_gain_nats for t in zero.turns] == [0] and spy.calls == []
     assert len(updates) == 2
 
 
@@ -176,8 +176,8 @@ def test_user_only_equivalent_to_users_without_assistants():
     embedder = HashingEmbedder(32)
     actual = score_dialogue(turns, embedder, IGConfig(state_roles='user_only'))
     expected = score_dialogue([t for t in turns if t['role']=='user'], embedder)
-    np.testing.assert_allclose([t.ig for t in actual.turns if t.role=='user'],
-                               [t.ig for t in expected.turns], atol=1e-12, rtol=0)
+    np.testing.assert_allclose([t.information_gain_nats for t in actual.turns if t.role=='user'],
+                               [t.information_gain_nats for t in expected.turns], atol=1e-12, rtol=0)
 
 
 @pytest.mark.parametrize('relevance', ['none','first_user'])
@@ -190,7 +190,7 @@ def test_user_only_independent_of_assistant_text(relevance, updates):
     config = IGConfig(state_roles='user_only', user_relevance=relevance)
     original = score_dialogue(turns, HashingEmbedder(32), config)
     replacement = score_dialogue(changed, HashingEmbedder(32), config)
-    assert [t.ig for t in original.turns if t.role=='user'] == [t.ig for t in replacement.turns if t.role=='user']
+    assert [t.information_gain_nats for t in original.turns if t.role=='user'] == [t.information_gain_nats for t in replacement.turns if t.role=='user']
     for a,b in zip(updates[:3], updates[3:]):
         np.testing.assert_array_equal(a,b)
 
@@ -205,7 +205,7 @@ def test_user_only_previous_assistant_anchor_without_state_update(updates):
     users = score_dialogue(turns, spy, replace(config, state_roles='user_only'))
     for a,b in zip([updates[0],updates[2]], updates[3:]):
         np.testing.assert_array_equal(a,b)
-    assert both.turns[1].ig > 0 and both.turns[2].ig < users.turns[2].ig
+    assert both.turns[1].information_gain_nats > 0 and both.turns[2].information_gain_nats < users.turns[2].information_gain_nats
     assert updates[-1][0] > 0
     assert len(spy.calls) == 1 and assistant_text in spy.calls[0]
     assert 'apple pear orchard.' not in spy.calls[0]
@@ -229,7 +229,7 @@ def test_stripped_anchor_deduplication():
 def test_empty_first_user_does_not_anchor_assistant(state_roles, updates):
     result = score_dialogue([turn('user',''), turn('assistant','apple pear orchard')],
                             HashingEmbedder(32), IGConfig(state_roles=state_roles))
-    assert result.turns[0].ig == 0 and result.turns[1].ig > 0
+    assert result.turns[0].information_gain_nats == 0 and result.turns[1].information_gain_nats > 0
     assert len(updates) == 1 and updates[0].tolist() == [4.]
 
 
@@ -237,7 +237,7 @@ def test_empty_user_keeps_last_nonempty_anchor(updates):
     spy = SpyEmbedder()
     result = score_dialogue([turn('user','apple pear orchard'), turn('user','   '),
                              turn('assistant','apple pear orchard')], spy)
-    assert result.turns[1].ig == 0
+    assert result.turns[1].information_gain_nats == 0
     assert len(updates) == 2 and updates[-1].tolist() == [4.]
     assert spy.calls == [['apple pear orchard']]
 
@@ -250,4 +250,4 @@ def test_empty_turns_do_not_replace_user_relevance_anchors(relevance, updates):
     result = score_dialogue(turns, HashingEmbedder(32),
                             IGConfig(state_roles='user_only', user_relevance=relevance))
     assert len(updates) == 2 and all(a.tolist() == [4.] for a in updates)
-    assert result.turns[1].ig > 0 and result.turns[-1].ig > 0
+    assert result.turns[1].information_gain_nats > 0 and result.turns[-1].information_gain_nats > 0

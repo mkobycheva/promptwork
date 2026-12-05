@@ -80,15 +80,15 @@ def rank_correlation(x, y):
 
 def hindsight_summary(df):
     stats = {}
-    for name in HS_COLUMNS:
+    for name in HINDSIGHT_COLUMNS:
         values = df[name].dropna().astype(float).to_numpy()
         stats[name] = {'mean':float(values.mean()) if len(values) else None,
                        'median':float(np.median(values)) if len(values) else None}
-    available = df['hs_mean_abs_A_bits'].notna()
+    available = df['hindsight_abs_bits_per_token'].notna()
     return {'columns':stats, 'turns_with_hindsight':int(available.sum()),
             'turns_without_hindsight':int((~available).sum()),
-            'spearman_with_sem_bits':rank_correlation(df['hs_mean_abs_A_bits'],df['sem_bits']),
-            'spearman_with_UIG_bits':rank_correlation(df['hs_mean_abs_A_bits'],df['UIG_bits'])}
+            'spearman_with_information_gain_bits':rank_correlation(df['hindsight_abs_bits_per_token'],df['information_gain_bits']),
+            'spearman_with_forward_bits':rank_correlation(df['hindsight_abs_bits_per_token'],df['forward_bits'])}
 
 class Tee:
     def __init__(self, terminal, log):
@@ -105,10 +105,10 @@ class Tee:
         self.log.flush()
 
 
-HS_COLUMNS = ['hs_mean_A_bits','hs_mean_abs_A_bits']
+HINDSIGHT_COLUMNS = ['hindsight_bits_per_token','hindsight_abs_bits_per_token']
 
 TURN_COLUMNS = ['conversation_id','source','language','msg_index','user_turn_no','config',
-                'sem_bits','UIG_bits',*HS_COLUMNS]
+                'information_gain_bits','forward_bits',*HINDSIGHT_COLUMNS]
 
 
 def write_turns(run_dir, rows):
@@ -154,7 +154,7 @@ def summarize(root):
             n = len({r.get('conversation_id',r.get('conversation')) for r in rows})
             lines += [f'{source} / {language} / {config}: {n} conversations; {len(rows)} user turns.','',
                       '| Metric | n | Mean | Median |','|---|---:|---:|---:|']
-            for key in ('sem_bits','UIG_bits',*HS_COLUMNS):
+            for key in ('information_gain_bits','forward_bits',*HINDSIGHT_COLUMNS):
                 values = [(1. if r[key]=='True' else 0. if r[key]=='False' else float(r[key]))
                           for r in rows if r.get(key) not in (None,'')]
                 if values:
@@ -182,14 +182,14 @@ def read_rows(directory):
     rows = {}
     with path.open(newline='', encoding='utf-8') as source:
         reader = csv.DictReader(source)
-        required = {'conversation', 'turn', 'sem_bits', 'UIG_bits'}
+        required = {'conversation', 'turn', 'information_gain_bits', 'forward_bits'}
         if not required <= set(reader.fieldnames or []):
             raise ValueError(f'{path}: missing required columns')
         for number, row in enumerate(reader, 2):
             try:
                 key = (row['conversation'], int(row['turn']))
                 values = tuple(float(row[column]) if row[column] else None
-                               for column in ('sem_bits', 'UIG_bits'))
+                               for column in ('information_gain_bits', 'forward_bits'))
             except (ValueError, TypeError, KeyError) as exc:
                 raise ValueError(f'{path}:{number}: invalid key or numeric value') from exc
             if not key[0] or key in rows:
@@ -206,11 +206,11 @@ def compare(old, new, tolerance=1e-4):
     result = {'old_rows': len(old), 'new_rows': len(new),
               'missing_keys': len(old.keys() - new.keys()),
               'extra_keys': len(new.keys() - old.keys()),
-              'sem_bits_mismatches': 0, 'UIG_bits_mismatches': 0,
-              'max_abs_sem_bits': 0., 'max_abs_UIG_bits': 0.}
+              'information_gain_bits_mismatches': 0, 'forward_bits_mismatches': 0,
+              'max_abs_information_gain_bits': 0., 'max_abs_forward_bits': 0.}
     for key in common:
         a, b = old[key], new[key]
-        for index, column in enumerate(('sem_bits', 'UIG_bits')):
+        for index, column in enumerate(('information_gain_bits', 'forward_bits')):
             if a[index] is None or b[index] is None:
                 result[column + '_mismatches'] += a[index] != b[index]
                 continue
@@ -236,7 +236,7 @@ def compare_main(argv=None):
     for name, value in result.items():
         print(f'{name}: {value}')
     equal = not any(result[key] for key in ('missing_keys', 'extra_keys',
-                                           'sem_bits_mismatches', 'UIG_bits_mismatches'))
+                                           'information_gain_bits_mismatches', 'forward_bits_mismatches'))
     print('MATCH' if equal else 'DIFFERENT')
     return 0 if equal else 1
 

@@ -73,7 +73,7 @@ class HFBackend:
     """Offline local snapshot; no embedding model, generation, cache or training.
 
     Local loading is shared through promptwork.models; this backend does not
-    import the observer or create a second copy when given a loaded model.
+    import the forward or create a second copy when given a loaded model.
     """
     def __init__(self, model_path, device=None, seed=42, dtype='float32'):
         from ..models import load_language_model
@@ -89,7 +89,7 @@ class HFBackend:
 
     @classmethod
     def from_loaded_model(cls, model, tokenizer):
-        """Reuse an observer as-is: no load, cast, device move or extra model copy."""
+        """Reuse an forward as-is: no load, cast, device move or extra model copy."""
         import torch
         backend = cls.__new__(cls)
         backend.torch, backend.model, backend.tokenizer = torch, model, tokenizer

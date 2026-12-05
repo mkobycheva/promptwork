@@ -72,7 +72,7 @@ def test_prepare_models_uses_exact_revisions(monkeypatch):
     module.prepare_models(config, check_only=True)
     assert len(calls) == 2
     assert all(call['local_files_only'] for call in calls)
-    assert [c['revision'] for c in calls] == [config['embed_revision'], config['observer_revision']]
+    assert [c['revision'] for c in calls] == [config['embed_revision'], config['model_revision']]
     prepared = list(calls)
     calls.clear()
     support.cached_snapshot(config['embed_model'], config['embed_revision'])
@@ -111,8 +111,8 @@ def test_toy_artifacts_all_top_random_without_labels_or_thresholds(monkeypatch, 
         assert (run_dir / 'run.log').exists()
         assert not (run_dir / 'review.jsonl').exists()
         assert 'thresholds' not in manifest
-        assert judged.loc[judged['turn']==1,'UIG_bits'].isna().all()
-        snapshots[mode] = (screened[['conversation', 'turn', 'sem_bits']], manifest)
+        assert judged.loc[judged['turn']==1,'forward_bits'].isna().all()
+        snapshots[mode] = (screened[['conversation', 'turn', 'information_gain_bits']], manifest)
     for mode in ('top', 'random'):
         assert snapshots['all'][0].equals(snapshots[mode][0])
     explicit = tmp_path / 'all'
@@ -135,7 +135,7 @@ def test_config_overrides_and_input_checksum(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize('cache_api', ['native', 'negative_only'])
-def test_cached_observer_matches_full_forward_without_download(monkeypatch, cache_api):
+def test_cached_forward_matches_full_forward_without_download(monkeypatch, cache_api):
     torch = pytest.importorskip('torch')
     transformers = pytest.importorskip('transformers')
     crop_calls = []
@@ -158,20 +158,20 @@ def test_cached_observer_matches_full_forward_without_download(monkeypatch, cach
         chat_template = None
         def __call__(self, text, **kwargs):
             return {'input_ids': [ord(c) % 31 + 1 for c in text]}
-    observer = support.HFObserver.__new__(support.HFObserver)
-    observer.torch, observer.tok, observer.model = torch, Tokenizer(), model
-    observer.device, observer.probe = 'cpu', 'answer'
-    observer.max_context_tokens = 100
+    forward = support.HFForwardScorer.__new__(support.HFForwardScorer)
+    forward.torch, forward.tok, forward.model = torch, Tokenizer(), model
+    forward.device, forward.probe = 'cpu', 'answer'
+    forward.max_context_tokens = 100
     for norm in ('sum', 'mean'):
-        observer.length_norm = norm
-        result = support.validate_observer(observer)
+        forward.length_norm = norm
+        result = support.validate_forward(forward)
         assert result['passed'] and result['max_abs_error'] < 1e-4
         candidates = [support.Candidate('A B C'), support.Candidate('D E F G')]
         messages = [{'role': 'user', 'content': 'Choose the matching option.'}]
-        fast = observer.scores(messages, candidates)
-        reference = support.reference_observer_scores(observer, messages, candidates)
+        fast = forward.scores(messages, candidates)
+        reference = support.reference_forward_scores(forward, messages, candidates)
         np.testing.assert_allclose(fast, reference, rtol=1e-4, atol=1e-4)
-        np.testing.assert_allclose(fast, observer.scores(messages, candidates[::-1])[::-1],
+        np.testing.assert_allclose(fast, forward.scores(messages, candidates[::-1])[::-1],
                                    rtol=1e-4, atol=1e-4)
     if cache_api == 'negative_only':
         assert crop_calls and all(count < 0 for count in crop_calls)
@@ -188,10 +188,10 @@ def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
     class Embedding:
         def __init__(self,path,device,batch_size):
             self.model=Model(device);calls['embed']=path;calls['embed_batch_size']=batch_size
-    class Observer:
+    class ForwardScorer:
         @classmethod
         def from_loaded_model(cls,model,tokenizer,**kwargs):
-            calls['observer']=(model,kwargs)
+            calls['forward']=(model,kwargs)
             result=cls();result.model=model;result.tok=tokenizer
             result.probe='synthetic';result.device=model.device
             result.length_norm=kwargs['length_norm'];result.max_context_tokens=kwargs['max_context_tokens']
@@ -206,16 +206,16 @@ def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
         calls['loaded']=(path,kwargs);torch.manual_seed(kwargs['seed'])
         return Model(kwargs['device'],getattr(torch,kwargs['dtype'])),types.SimpleNamespace(chat_template='')
     monkeypatch.setattr(support,'load_language_model',loaded)
-    monkeypatch.setattr(support,'HFObserver',Observer)
+    monkeypatch.setattr(support,'HFForwardScorer',ForwardScorer)
     monkeypatch.setattr(support,'cached_snapshot',lambda repo,rev:'/cache/'+repo)
-    monkeypatch.setattr(support,'validate_observer',lambda o:calls.update(preflight=True) or {'passed':True})
+    monkeypatch.setattr(support,'validate_forward',lambda o:calls.update(preflight=True) or {'passed':True})
     args=types.SimpleNamespace(device='cuda',seed=42,embed_batch_size=7,embed_model='embedding',embed_revision='a'*40,
-        observer_model='observer',observer_revision='b'*40,dtype=dtype,max_seq_length=512,
+        model='forward',model_revision='b'*40,dtype=dtype,max_seq_length=512,
         length_norm='mean',max_context_tokens=3000,temperature=1)
-    embed,observer,info=support.real_models(args)
-    assert embed.model.dtype=='fp32' and observer.model.dtype==getattr(torch,dtype)
+    embed,forward,info=support.real_models(args)
+    assert embed.model.dtype=='fp32' and forward.model.dtype==getattr(torch,dtype)
     assert calls['loaded'][1]['device']=='cuda' and calls['seed']==42
-    assert calls['observer'][0] is observer.model
+    assert calls['forward'][0] is forward.model
     assert ('preflight' in calls)==(dtype=='float32')
     assert info['cuda_device']=='synthetic GPU'
     assert calls['embed_batch_size']==7 and info['embedder']['batch_size']==7
@@ -223,31 +223,31 @@ def test_real_model_dtype_plumbing_without_weights(monkeypatch,dtype):
 
 
 @pytest.mark.parametrize('value',[float('nan'),float('inf')])
-def test_nonfinite_observer_scores_name_conversation_and_restore(value):
-    observer=support.HFObserver.__new__(support.HFObserver)
+def test_nonfinite_forward_scores_name_conversation_and_restore(value):
+    forward=support.HFForwardScorer.__new__(support.HFForwardScorer)
     original=lambda *args:np.array([value,0.])
-    observer.scores=original
+    forward.scores=original
     with pytest.raises(support.NonFiniteScores,match='synthetic-id'):
         support.checked_analyze([{'role':'user','content':'u'},
                                  {'role':'assistant','content':'a'},
                                  {'role':'user','content':'u2'}],
-                                [support.Candidate('a'),support.Candidate('b')],0,observer,'synthetic-id')
-    assert observer.scores is original
+                                [support.Candidate('a'),support.Candidate('b')],0,forward,'synthetic-id')
+    assert forward.scores is original
 
 
 def test_qwen25_thinking_keyword_preserves_prompt_ids():
-    from promptwork.observer import PROBE_EN
+    from promptwork.forward import PROBE_EN
     cache=Path.home()/'.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775'
     if not cache.is_dir():pytest.skip('Pinned tokenizer not cached')
     transformers=pytest.importorskip('transformers')
     tok=transformers.AutoTokenizer.from_pretrained(str(cache),local_files_only=True)
-    observer=support.HFObserver.__new__(support.HFObserver)
-    observer.tok,observer.probe,observer.max_context_tokens=tok,PROBE_EN,3000
+    forward=support.HFForwardScorer.__new__(support.HFForwardScorer)
+    forward.tok,forward.probe,forward.max_context_tokens=tok,PROBE_EN,3000
     messages=[{'role':'user','content':'u0'},{'role':'assistant','content':'a0'}]
     old_text=tok.apply_chat_template(messages+[{'role':'user','content':PROBE_EN}],
                                     tokenize=False,add_generation_prompt=True)
     old_ids=tok(old_text,add_special_tokens=False)['input_ids'][-3000:]
-    assert observer._prompt_ids(messages)==old_ids
+    assert forward._prompt_ids(messages)==old_ids
 
 
 def test_hindsight_reuses_loaded_objects_and_returns_only_two_metrics(monkeypatch):
@@ -269,9 +269,9 @@ def test_hindsight_figure_and_columns(monkeypatch,tmp_path):
     invoke(monkeypatch,['--hindsight','--no-text','--run-dir',str(out)])
     import pandas as pd
     df=pd.read_csv(out/'combined_turns.csv')
-    assert list(df)==combined.COLUMNS+support.HS_COLUMNS
-    assert df.loc[df['turn']==1,support.HS_COLUMNS].isna().all().all()
-    assert df['hs_mean_abs_A_bits'].notna().any()
+    assert list(df)==combined.COLUMNS+support.HINDSIGHT_COLUMNS
+    assert df.loc[df['turn']==1,support.HINDSIGHT_COLUMNS].isna().all().all()
+    assert df['hindsight_abs_bits_per_token'].notna().any()
     for name in ['axes.png','three_axes.png']:
         assert (out/name).read_bytes().startswith(b'\x89PNG')
     assert not {'label','combined_label','TWR','outcome'}.intersection(df.columns)
@@ -282,9 +282,9 @@ def test_judged_only_hindsight_alignment_and_privacy(monkeypatch,tmp_path,capsys
     for row in original:row['turns'][1]['content']='Z'*600
     source.write_text(''.join(json.dumps(r)+'\n' for r in original))
     judged=[];checked=combined.checked_analyze
-    def observe(messages,candidates,target,observer,identifier):
+    def observe(messages,candidates,target,forward,identifier):
         judged.append(identifier)
-        return checked(messages,candidates,target,observer,identifier)
+        return checked(messages,candidates,target,forward,identifier)
     monkeypatch.setattr(combined,'checked_analyze',observe)
     score=combined.hindsight_for_judged
     def measured(conversations,*args):
@@ -298,9 +298,9 @@ def test_judged_only_hindsight_alignment_and_privacy(monkeypatch,tmp_path,capsys
     df=pd.read_csv(out/'combined_turns.csv')
     manifest=json.loads((out/'run_manifest.json').read_text())
     assert set(df['conversation'])==set(judged) and len(judged)==2
-    assert len(df)==4 and df.loc[df['turn']==1,support.HS_COLUMNS].isna().all().all()
+    assert len(df)==4 and df.loc[df['turn']==1,support.HINDSIGHT_COLUMNS].isna().all().all()
     later=df[df['turn']==2]
-    assert later[support.HS_COLUMNS].notna().all().all()
+    assert later[support.HINDSIGHT_COLUMNS].notna().all().all()
     assert not {'hs_n_tokens','hs_truncated','hs_mean_abs_A_null_bits','hs_specificity_bits'}.intersection(df.columns)
     assert manifest['hindsight']['summary']['turns_with_hindsight']==2
     assert manifest['hindsight']['summary']['turns_without_hindsight']==2
@@ -329,9 +329,9 @@ def test_numeric_panel_has_no_labels_or_nonzero_thresholds():
     import matplotlib.pyplot as plt
     import pandas as pd
     from promptwork.plotting import _panel
-    frame = pd.DataFrame({'sem_bits':[1,2,3], 'UIG_bits':[None,-1,1]})
+    frame = pd.DataFrame({'information_gain_bits':[1,2,3], 'forward_bits':[None,-1,1]})
     fig, ax = plt.subplots()
-    _panel(ax, frame, 'sem_bits', 'UIG_bits', 'Gaussian', 'Observer')
+    _panel(ax, frame, 'information_gain_bits', 'forward_bits', 'Gaussian', 'ForwardScorer')
     assert len(ax.collections[0].get_offsets()) == 2
     assert ax.get_legend() is None
     assert len(ax.lines) == 1 and list(ax.lines[0].get_ydata()) == [0,0]
@@ -352,7 +352,7 @@ def test_colab_cells_are_plain_and_output_free():
     assert values=={'LIMIT':200,'SELECT':'top','TOP':20,'SEED':42}
     run=''.join(notebook['cells'][4]['source'])
     assert 'islice(src, 200)' in run
-    assert all(flag in run for flag in ['--axes','gaussian,observer,hindsight','--no-text','--select','--screen-top','--seed'])
+    assert all(flag in run for flag in ['--axes','information-gain,forward,hindsight','--no-text','--select','--screen-top','--seed'])
     view=''.join(notebook['cells'][5]['source'])
     assert 'read_csv' not in view and 'review.jsonl' not in view and 'selected_dialogues' not in view
 
@@ -364,11 +364,11 @@ def test_numeric_comparison_preserves_missing_first_turn(tmp_path):
     for folder in (a,b):
         folder.mkdir()
         pd.DataFrame({'conversation':['invented']*2,'turn':[1,2],
-                      'sem_bits':[1.,2.],'UIG_bits':[None,.25]}).to_csv(
+                      'information_gain_bits':[1.,2.],'forward_bits':[None,.25]}).to_csv(
                           folder/'combined_turns.csv', index=False)
     result = compare(read_rows(a), read_rows(b))
-    assert result['sem_bits_mismatches'] == result['UIG_bits_mismatches'] == 0
+    assert result['information_gain_bits_mismatches'] == result['forward_bits_mismatches'] == 0
     assert 'label_mismatches' not in result
     rows = read_rows(b)
     rows['invented',1] = (1.,0.)
-    assert compare(read_rows(a), rows)['UIG_bits_mismatches'] == 1
+    assert compare(read_rows(a), rows)['forward_bits_mismatches'] == 1

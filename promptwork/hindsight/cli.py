@@ -126,7 +126,7 @@ def main(argv=None):
         from ..reporting import write_turns
         write_turns(out, [dict(conversation_id=r['id'],source=r['source'],language=r['language'],
             msg_index=r['msg_index'],user_turn_no=r['user_turn_no'],config='default',
-            hs_mean_A_bits=r['mean_A_bits'],hs_mean_abs_A_bits=r['mean_abs_A_bits']) for r in rows])
+            hindsight_bits_per_token=r['mean_A_bits'],hindsight_abs_bits_per_token=r['mean_abs_A_bits']) for r in rows])
         manifest['source_counts'] = {source: sum(r['source'] == source for r in rows)
                                      for source in sorted({r['source'] for r in rows})}
         manifest['output_sha256'] = {name: sha256_file(out / name) for name in OWN_OUTPUTS
