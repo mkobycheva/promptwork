@@ -2,8 +2,8 @@
 
 Use python -m promptwork score --axes gaussian,observer[,hindsight].
 --limit is a random eligible sample size, not a prefix. The final assistant
-candidate is a reference proxy, not verified truth; default figures and legacy
-CSV artifacts retain their original definitions.
+candidate is a reference proxy, not verified truth. Outputs are numeric axis
+scores without automatic labels or category thresholds.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 from . import HashingEmbedder, IGConfig, score_dialogue
-from .observer import (Candidate, KeywordObserver, HFObserver, analyze, INFO_BITS,
+from .observer import (Candidate, KeywordObserver, HFObserver,
     checked_analyze, validate_observer, reference_observer_scores, NonFiniteScores,
     candidates_for_messages)
 from .loaders.selection import select_for_observer as select_jsonl
@@ -34,7 +34,7 @@ from .reporting import (sha256_file, write_json, source_provenance, versions, Te
     rank_correlation, hindsight_summary, HS_COLUMNS, write_turns, resume_completed)
 from .models import cached_snapshot, load_language_model, load_embedder, device_name
 from .embedders import AuditedEmbedder
-from .plotting import plot, plot_three_axes, _scatter_groups, COMBINED_LABELS
+from .plotting import plot, plot_three_axes
 import os
 
 NATS_TO_BITS = 1 / math.log(2)
@@ -66,25 +66,7 @@ def screen_score(conv, sem):
     return sum(sem.get(k, 0.0) for k in users)
 
 
-# ------------------------------------------------------------------ 4. combine
-def combined_label(row, sem_low) -> str:
-    """Two axes: amount of new content (semantic) x direction (UIG)."""
-    if row["label"] == "TASK":
-        return "TASK"
-    if row["outcome"] in ("repair", "corruption"):
-        return row["outcome"].upper()
-    novel = (row["sem_bits"] >= sem_low) and (row["TWR"] < 0.5)
-    if row["UIG_bits"] >= INFO_BITS:
-        return "INFORMATIVE" if novel else "RESTATEMENT"
-    if row["UIG_bits"] <= -INFO_BITS:
-        return "MISLEADING"
-    if novel:
-        return "NEW_BUT_NO_EFFECT"  # new content the answer did not need (side request, topic change)
-    return "FILLER" if row["label"] == "FILLER" else "REPETITION"
-
-
-COLUMNS = ["conversation", "language", "turn", "user_text", "sem_bits", "UIG_bits",
-           "TWR", "outcome", "label", "combined_label"]
+COLUMNS = ["conversation", "language", "turn", "sem_bits", "UIG_bits"]
 
 
 def parse_args(argv=None, axes=None):
@@ -100,7 +82,6 @@ def parse_args(argv=None, axes=None):
     ap.add_argument("--select", choices=("all", "top", "random"), default="random")
     ap.add_argument("--screen-top", type=int, default=20)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--sem-low", type=float, help="Explicit bits threshold; otherwise selected-sample median")
     ap.add_argument("--embed-batch-size", type=int, default=32)
     ap.add_argument("--embed-model", default="Qwen/Qwen3-Embedding-0.6B")
     ap.add_argument("--embed-revision", default="97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3")
@@ -140,8 +121,6 @@ def parse_args(argv=None, axes=None):
         ap.error("Require 0 <= min-turns <= max-turns")
     if not math.isfinite(args.temperature) or args.temperature <= 0:
         ap.error("--temperature must be finite and positive")
-    if args.sem_low is not None and not math.isfinite(args.sem_low):
-        ap.error("--sem-low must be finite")
     if args.jsonl:
         # Relative experiment paths are consistently relative to the repo root.
         path = Path(args.jsonl)
@@ -201,18 +180,6 @@ def run_experiment(args, out_dir, manifest):
         c["sem"] = (semantic_gain(c, embedder, config) if "gaussian" in args.axes else
                     {i: float("nan") for i,m in enumerate(c["messages"]) if m["role"] == "user"})
         c["priority"] = screen_score(c, c["sem"])
-    nonfirst = [c["sem"][k] for c in convs
-                for k in [i for i, m in enumerate(c["messages"]) if m["role"] == "user"][1:] if math.isfinite(c["sem"][k])]
-    quantiles = np.quantile(nonfirst, [.1, .25, .5, .75, .9]).tolist() if nonfirst else None
-    print("sem_bits quantiles (non-first user turns): " + (
-        ", ".join(f"{q}%={value:.4f}" for q, value in zip((10, 25, 50, 75, 90), quantiles))
-        if quantiles else "10/25/50/75/90 unavailable"))
-    sem_low = args.sem_low if args.sem_low is not None else float(np.median(nonfirst)) if nonfirst else 0.0
-    manifest["thresholds"] = {"sem_low": sem_low, "source": "explicit" if args.sem_low is not None else
-                              "selected_nonfirst_median" if nonfirst else "empty_fallback_zero",
-                              "sem_bits_quantiles": quantiles, "INFO_BITS": INFO_BITS, "TWR_novel_max": 0.5}
-    print(f"sem_low={sem_low:.6f} bits (explicit)" if args.sem_low is not None else
-          f"Temporary sem_low={sem_low:.6f} bits from selected-sample median; uncalibrated.")
     if not args.jsonl or args.select == "all":
         chosen = convs
     elif args.select == "top":
@@ -231,34 +198,17 @@ def run_experiment(args, out_dir, manifest):
         raise ValueError("Embedding vectors are not L2-normalized")
     write_json(out_dir / "run_manifest.json", manifest)
     print(f"screened {len(convs)} conversations, judging {len(chosen)}")
-    rows, init, final, full_rows = [], [], [], []
-    with (out_dir / "review.jsonl").open("w", encoding="utf-8") as review:
-        for index, c in enumerate(chosen, 1):
-            print(f'judging {index}/{len(chosen)}: {c["id"]}', flush=True)
-            df, summ = checked_analyze(c["messages"], c["candidates"], c["z"], observer, c["id"])
-            states = summ.pop("_states")
-            review.write(json.dumps({"conversation": c["id"], "language": c["language"],
-                                    "target_source": c["target_source"], "target_index": c["z"],
-                                    "candidates": [candidate.text for candidate in c["candidates"]],
-                                    "states_after_prefix": [state.tolist() for state in states]},
-                                   ensure_ascii=False, allow_nan=False) + "\n")
-            review.flush()
-            user_idx = [k for k, m in enumerate(c["messages"]) if m["role"] == "user"]
-            df["sem_bits"] = [c["sem"][k] for k in user_idx]
-            df.insert(0, "conversation", c["id"])
-            df.insert(1, "language", c["language"])
-            df["combined_label"] = (df.apply(lambda row: combined_label(row, sem_low), axis=1)
-                                    if "gaussian" in args.axes else df["label"])
-            if args.no_text:
-                df["user_text"] = ""
-            full_rows.extend(df.drop(columns=['user_text','top1_after_user','top1_after_model']).to_dict(orient='records'))
-            rows.append(df[COLUMNS])
-            init.append(summ["initial_correct"])
-            final.append(summ["final_correct"])
-            if not args.hindsight:
-                pd.concat(rows, ignore_index=True).to_csv(out_dir / "combined_turns.csv", index=False)
-            manifest["completed_hashes"] = [entry["id"] for entry in chosen[:index]]
-            write_json(out_dir / "run_manifest.json", manifest)
+    rows = []
+    for index, c in enumerate(chosen, 1):
+        print(f'judging {index}/{len(chosen)}: {c["id"]}', flush=True)
+        df = checked_analyze(c["messages"], c["candidates"], c["z"], observer, c["id"])
+        user_idx = [k for k, m in enumerate(c["messages"]) if m["role"] == "user"]
+        df["sem_bits"] = [c["sem"][k] for k in user_idx]
+        df.insert(0, "conversation", c["id"])
+        df.insert(1, "language", c["language"])
+        rows.append(df[COLUMNS])
+        manifest["completed_hashes"] = [entry["id"] for entry in chosen[:index]]
+        write_json(out_dir / "run_manifest.json", manifest)
     df = pd.concat(rows, ignore_index=True)
     if args.hindsight:
         values, hs_info = hindsight_for_judged(chosen, observer, args.real, args.seed)
@@ -280,27 +230,17 @@ def run_experiment(args, out_dir, manifest):
     with pd.option_context("display.width", 220, "display.max_colwidth", 50,
                            "display.float_format", "{:.2f}".format):
         print(df.to_string(index=False))
-    work = df[df["combined_label"] != "TASK"]
-    print("\nlabels:", work["combined_label"].value_counts().to_dict())
-    rho = work[["sem_bits", "UIG_bits"]].corr(method="spearman").iloc[0, 1] if len(work) > 2 else float("nan")
-    print(f"Spearman(sem_bits, UIG_bits) = {rho:.2f} (rank correlation; a low value alone does not establish complementary axes)")
-    manifest["spearman"] = float(rho) if math.isfinite(rho) else None
-    if not args.jsonl:
-        from promptwork.observer import delta_acc
-        print("repair - corruption:", delta_acc(init, final))
+    rho = rank_correlation(df['sem_bits'], df['UIG_bits'])
+    print(f"Spearman(sem_bits, UIG_bits) = {rho}")
+    manifest["spearman"] = rho
     if "gaussian" in args.axes:
-        plot(df, sem_low, out_dir)
-    if args.hindsight:
-        if "gaussian" in args.axes:
-            plot_three_axes(df, sem_low, out_dir)
-        temporary = out_dir / "combined_turns.tmp"
-        df.to_csv(temporary, index=False)
-        temporary.replace(out_dir / "combined_turns.csv")
+        plot(df, out_dir)
+        if args.hindsight:
+            plot_three_axes(df, out_dir)
+    df.to_csv(out_dir / "combined_turns.csv", index=False)
     by_id = {c['id']: c for c in chosen}
-    full_lookup = {(r['conversation'],int(r['turn'])):r for r in full_rows}
     canonical = []
     for row in df.to_dict(orient='records'):
-        row = {**full_lookup[row['conversation'],int(row['turn'])],**row}
         c = by_id[row['conversation']]
         indices = [i for i,m in enumerate(c['messages']) if m['role']=='user']
         canonical.append({'conversation_id':row['conversation'], 'source':c.get('source','fixture'),

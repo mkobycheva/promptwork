@@ -58,7 +58,7 @@ The top-level Gaussian API remains available. Its implementation is now under
 
 Dataset preparation is the explicit online step; scoring uses local cached models.
 Nothing in source selection singles out one language. Language-specific limitations
-of embeddings, segmentation and lexical observer heuristics still apply.
+of embeddings and segmentation still apply.
 
 ```sh
 python -m promptwork prepare wildchat --languages English --shards 0,7 --yes
@@ -74,9 +74,10 @@ annotated conversations; `wildfeedback-curated` uses the paper's curated
 See the [pilot instructions](docs/COMBINED_PILOT.md) for a complete scoring command.
 
 `turns.csv` has shared conversation/message keys and numeric axis columns.
-Legacy axis-specific CSVs and the existing figures remain for regression checks.
-Use `--no-text` for real runs: legacy selected/review JSONL still contains text and
-must stay local. Exact dialogue selection is reproducible; floating-point results
+Observer outputs contain only UIG, without automatic labels or auxiliary
+diagnostics. The initial user turn has an empty UIG. Figures (`axes.png` and
+`three_axes.png`) are plain numeric scatter plots without category thresholds.
+Selected-dialogue JSONL still contains text and must stay local. Exact dialogue selection is reproducible; floating-point results
 can differ across hardware, dtype and library versions.
 
 ## Synthetic hindsight control
@@ -96,7 +97,7 @@ shared correct final answer, for comparing the axes on the same synthetic inputs
 ## Layout and work left
 
 - `promptwork/gaussian/`: Gaussian posterior, weighting and segmentation.
-- `promptwork/observer.py`: observers, candidates, UIG and related metrics.
+- `promptwork/observer.py`: candidate scoring and per-user-turn UIG.
 - `promptwork/hindsight/`: token scoring, interactions and synthetic controls.
 - `promptwork/loaders/`: schema, streaming reader, selection and pinned sources.
 - `promptwork/models.py`: common offline model loading.

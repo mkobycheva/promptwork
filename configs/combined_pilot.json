@@ -19,7 +19,6 @@
   "max_seq_length": 512,
   "max_context_tokens": 3000,
   "candidate_max_chars": 300,
-  "sem_low": null,
   "ig_config": {
     "sigma0_sq": 1.0,
     "sigma_sq": 0.25,

@@ -28,8 +28,11 @@ def test_axis_subsets_share_numeric_turn_schema(tmp_path,axes):
     manifest=json.loads((out/'run_manifest.json').read_text())
     assert manifest['status']=='completed' and manifest['wall_seconds']>=0
     assert (out/'run.log').is_file()
+    removed = {'TWR','outcome','label','combined_label','JS_shift',
+               'model_misinfo_event','max_sim_prev_user','H_before','IGT_user_bits'}
+    assert not removed.intersection(reader.fieldnames)
     if 'observer' in axes:
-        assert {'JS_shift','model_misinfo_event','max_sim_prev_user'} <= set(rows[0])
+        assert all(not row['UIG_bits'] for row in rows if row['user_turn_no']=='1')
     main(['summarize',str(out)])
     assert (out/'SUMMARY.md').is_file()
 

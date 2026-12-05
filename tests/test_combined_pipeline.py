@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 pytest.importorskip('pandas')
-pytest.importorskip('scipy')
 pytest.importorskip('matplotlib')
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,7 +86,7 @@ def invoke(monkeypatch, args):
     combined.main()
 
 
-def test_toy_artifacts_all_top_random_and_threshold(monkeypatch, tmp_path):
+def test_toy_artifacts_all_top_random_without_labels_or_thresholds(monkeypatch, tmp_path):
     source = tmp_path / 'input.jsonl'
     write_input(source)
     snapshots = {}
@@ -107,18 +106,16 @@ def test_toy_artifacts_all_top_random_and_threshold(monkeypatch, tmp_path):
         assert screened.groupby('conversation')['judged'].first().sum() == (5 if mode == 'all' else 2)
         assert list(judged) == combined.COLUMNS
         assert len(screened) == 10
-        assert (run_dir / 'quadrants.png').read_bytes().startswith(b'\x89PNG')
+        assert (run_dir / 'axes.png').read_bytes().startswith(b'\x89PNG')
         assert len((run_dir / 'selected_hashes.txt').read_text().splitlines()) == 5
         assert (run_dir / 'run.log').exists()
-        assert len((run_dir / 'review.jsonl').read_text().splitlines()) == len(manifest['judged_hashes'])
+        assert not (run_dir / 'review.jsonl').exists()
+        assert 'thresholds' not in manifest
+        assert judged.loc[judged['turn']==1,'UIG_bits'].isna().all()
         snapshots[mode] = (screened[['conversation', 'turn', 'sem_bits']], manifest)
     for mode in ('top', 'random'):
         assert snapshots['all'][0].equals(snapshots[mode][0])
-        assert snapshots['all'][1]['thresholds'] == snapshots[mode][1]['thresholds']
-    explicit = tmp_path / 'explicit'
-    invoke(monkeypatch, ['--jsonl', str(source), '--language', 'english', '--limit', '2',
-                         '--sem-low', '0.8', '--run-dir', str(explicit)])
-    assert json.loads((explicit / 'run_manifest.json').read_text())['thresholds']['sem_low'] == .8
+    explicit = tmp_path / 'all'
     with pytest.raises(FileExistsError):
         invoke(monkeypatch, ['--run-dir', str(explicit)])
 
@@ -231,7 +228,9 @@ def test_nonfinite_observer_scores_name_conversation_and_restore(value):
     original=lambda *args:np.array([value,0.])
     observer.scores=original
     with pytest.raises(support.NonFiniteScores,match='synthetic-id'):
-        support.checked_analyze([{'role':'user','content':'u'}],
+        support.checked_analyze([{'role':'user','content':'u'},
+                                 {'role':'assistant','content':'a'},
+                                 {'role':'user','content':'u2'}],
                                 [support.Candidate('a'),support.Candidate('b')],0,observer,'synthetic-id')
     assert observer.scores is original
 
@@ -273,9 +272,9 @@ def test_hindsight_figure_and_columns(monkeypatch,tmp_path):
     assert list(df)==combined.COLUMNS+support.HS_COLUMNS
     assert df.loc[df['turn']==1,support.HS_COLUMNS].isna().all().all()
     assert df['hs_mean_abs_A_bits'].notna().any()
-    for name in ['quadrants.png','three_axes.png']:
+    for name in ['axes.png','three_axes.png']:
         assert (out/name).read_bytes().startswith(b'\x89PNG')
-    assert combined.COMBINED_LABELS==tuple(sorted(set(combined.COMBINED_LABELS)))
+    assert not {'label','combined_label','TWR','outcome'}.intersection(df.columns)
 
 
 def test_judged_only_hindsight_alignment_and_privacy(monkeypatch,tmp_path,capsys):
@@ -325,15 +324,17 @@ def test_hindsight_nonfinite_guard_names_conversation(monkeypatch):
         support.hindsight_for_judged([c],None,False,42)
 
 
-def test_three_axes_hollow_marker_encoding():
+def test_numeric_panel_has_no_labels_or_nonzero_thresholds():
     import matplotlib.pyplot as plt
     import pandas as pd
-    frame=pd.DataFrame({'sem_bits':[1,2],'UIG_bits':[0,1],'combined_label':['REPAIR']*2,
-                        'hs_truncated':[True,False]})
-    fig,ax=plt.subplots()
-    combined._scatter_groups(ax,frame,'sem_bits','UIG_bits',{'REPAIR':(1.,0.,0.,1.)})
-    colors=ax.collections[0].get_facecolors()
-    assert colors[0,3]==0 and colors[1,3]>.0
+    from promptwork.plotting import _panel
+    frame = pd.DataFrame({'sem_bits':[1,2,3], 'UIG_bits':[None,-1,1]})
+    fig, ax = plt.subplots()
+    _panel(ax, frame, 'sem_bits', 'UIG_bits', 'Gaussian', 'Observer')
+    assert len(ax.collections[0].get_offsets()) == 2
+    assert ax.get_legend() is None
+    assert len(ax.lines) == 1 and list(ax.lines[0].get_ydata()) == [0,0]
+    assert 'n=2' in ax.get_title()
     plt.close(fig)
 
 
@@ -353,3 +354,20 @@ def test_colab_cells_are_plain_and_output_free():
     assert all(flag in run for flag in ['--axes','gaussian,observer,hindsight','--no-text','--select','--screen-top','--seed'])
     view=''.join(notebook['cells'][5]['source'])
     assert 'read_csv' not in view and 'review.jsonl' not in view and 'selected_dialogues' not in view
+
+
+def test_numeric_comparison_preserves_missing_first_turn(tmp_path):
+    from promptwork.reporting import read_rows, compare
+    import pandas as pd
+    a, b = tmp_path/'a', tmp_path/'b'
+    for folder in (a,b):
+        folder.mkdir()
+        pd.DataFrame({'conversation':['invented']*2,'turn':[1,2],
+                      'sem_bits':[1.,2.],'UIG_bits':[None,.25]}).to_csv(
+                          folder/'combined_turns.csv', index=False)
+    result = compare(read_rows(a), read_rows(b))
+    assert result['sem_bits_mismatches'] == result['UIG_bits_mismatches'] == 0
+    assert 'label_mismatches' not in result
+    rows = read_rows(b)
+    rows['invented',1] = (1.,0.)
+    assert compare(read_rows(a), rows)['UIG_bits_mismatches'] == 1

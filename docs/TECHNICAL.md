@@ -39,7 +39,7 @@ promptwork/
   models.py                local snapshots and shared neural loader
   pipeline.py              file scoring, screening, axis joins, run lifecycle
   reporting.py             common CSV, manifests, summaries, regression comparison
-  plotting.py              quadrants and three-axis figure
+  plotting.py              numeric two-axis and three-axis scatter figures
 ```
 
 Examples `check_embedder.py` and `demo.py` illustrate the embedding/Gaussian API.
@@ -119,11 +119,13 @@ it has no semantic validity.
 
 The observer scores candidate answers after each conversation prefix, then applies
 softmax with the configured temperature. UIG = log2 P_after(z*) - log2 P_before(z*).
-IGT = H_before - H_after; KL, JS, TWR, repair/corruption and lexical similarity
-retain their definitions and thresholds. INFO_BITS=.5 and REPEAT_TWR=.5.
-JS_shift, model_misinfo_event and max_sim_prev_user remain available; the common
-turn table retains numeric observer diagnostics. Candidate/token strings are not
-copied to that table.
+The public analyze() result is a DataFrame with only turn (1-based user count)
+and UIG_bits. The first user message defines the task and receives an empty UIG.
+Subsequent user gains retain the existing formula and normalization. Only the two
+prefixes around each scored user message are evaluated; assistant-after-user
+prefixes and their former diagnostics are no longer scored or exported.
+Automatic labels, category thresholds, entropy/KL/JS, repetition and
+repair/corruption outputs have been removed from the API and pipeline.
 
 There is one candidate builder: distinct nonempty assistant-answer prefixes,
 default 300 characters. z* indexes the actual last nonempty assistant answer,
@@ -259,34 +261,40 @@ without --download that command only checks cache. Scoring never downloads model
 
 All scoring commands write numeric-only turns.csv with conversation_id, source,
 language, msg_index, user_turn_no, config and axis columns. Common columns include
-sem_bits, UIG_bits, TWR, outcome, label, combined_label, hs_mean_A_bits,
+sem_bits, UIG_bits, hs_mean_A_bits,
 hs_mean_abs_A_bits, hs_mean_abs_A_null_bits, hs_specificity_bits, hs_n_tokens and
-hs_truncated; unavailable axes/turns have empty fields. Additional observer and
-Gaussian diagnostics retain original names/definitions. Keys include config for
+hs_truncated; unavailable axes/turns have empty fields. Gaussian diagnostics
+currently retain their original names/definitions; their cleanup and the hindsight
+output cleanup are subsequent refactor steps. Keys include config for
 the Gaussian-only comparison grid. Gaussian canonical gains use unrounded values.
 
-Legacy wildchat_scores.csv/wildchat_turns.csv, combined_turns.csv,
-screened_turns.csv and hindsight_interactions.csv remain for audit and regression.
-Quadrants is unchanged; three_axes adds Gaussian/UIG/hindsight panels, fixed label
-colours, hollow truncated points, counts and correlations. These figures require
-Gaussian+observer; three_axes also requires hindsight. Existing selected_dialogues
-and review JSONL contain text; keep them private. --no-text blanks legacy text
-columns and stdout. The manifest may store a special EOS string, not dataset tokens.
+Gaussian wildchat_scores.csv/wildchat_turns.csv, combined_turns.csv,
+screened_turns.csv and hindsight_interactions.csv remain during output cleanup.
+Joint figures are plain numeric scatter plots: axes.png replaces quadrants.png,
+and three_axes.png compares Gaussian/UIG/hindsight without labels, category colours
+or thresholds. Signed UIG has a zero line. First user turns have Gaussian only
+and do not enter pairwise plots when the other score is missing. The pipeline no
+longer writes review.jsonl or candidate-state exports. Existing selected-dialogue
+JSONL contains text; keep it private. Joint stdout and score CSVs are numeric-only;
+the --no-text flag remains for other paths. The manifest may store a special EOS
+string, not dataset tokens.
 
 Runs have manifests, time and logs; use --resume to skip a completed matching run.
 A parameter or input-hash change refuses resume. Incomplete outputs are preserved:
 use a new directory. Hindsight/controls retain explicit --force where supported.
 The shared summarize command reads existing numeric files; no neural model load.
 Differences in timestamps, file paths, git/source metadata and added canonical
-files are expected after refactoring; legacy numeric artifacts/figures are checked
-against the pre-refactor toy runs.
+files are expected after refactoring. Observer diagnostic columns, its first-turn
+score and label-based figures are intentionally removed; subsequent user UIG
+values retain their existing definition.
 
 ```sh
 python -m promptwork compare OLD_RUN NEW_RUN
 python -m promptwork check-observer --device cpu
 ```
 
-Comparison checks combined sem_bits/UIG_bits within absolute 1e-4 and exact labels.
+Comparison checks combined sem_bits/UIG_bits within absolute 1e-4, including
+matching missing values. It does not compare removed labels.
 Cache checking is a manual neural diagnostic, not part of routine toy execution.
 No real models were run during the refactor. The Colab notebook keeps the earlier
 200-line prepared input windows, then --limit 200 --select top --screen-top 20
@@ -321,7 +329,7 @@ its fixed criterion remain available during the scoring refactor.
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m pytest -q
 ```
 
-All tests are in tests/, including the six former observer formula tests. Tests use
+All tests are in tests/, including observer UIG and output-schema checks. Tests use
 random arrays, synthetic parquet, fixtures, fake backends and locally initialized
 tiny models; no pretrained weights or network downloads. Cached-tokenizer checks
 skip if unavailable. Core checks cover Woodbury/reference agreement, monotonicity,

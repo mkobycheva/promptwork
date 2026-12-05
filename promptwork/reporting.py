@@ -276,7 +276,7 @@ def source_provenance():
 
 def versions():
     result = {'python': sys.version.split()[0]}
-    for name in ('numpy', 'pandas', 'scipy', 'matplotlib', 'torch', 'transformers',
+    for name in ('numpy', 'pandas', 'matplotlib', 'torch', 'transformers',
                  'sentence-transformers', 'huggingface_hub', 'promptwork'):
         try:
             result[name] = metadata.version(name)
@@ -331,7 +331,7 @@ HS_COLUMNS = ['hs_mean_A_bits','hs_mean_abs_A_bits','hs_mean_abs_A_null_bits',
               'hs_specificity_bits','hs_n_tokens','hs_truncated']
 
 TURN_COLUMNS = ['conversation_id','source','language','msg_index','user_turn_no','config',
-                'sem_bits','UIG_bits','TWR','outcome','label','combined_label',*HS_COLUMNS]
+                'sem_bits','UIG_bits',*HS_COLUMNS]
 
 
 def write_turns(run_dir, rows):
@@ -406,18 +406,19 @@ def read_rows(directory):
     rows = {}
     with path.open(newline='', encoding='utf-8') as source:
         reader = csv.DictReader(source)
-        required = {'conversation', 'turn', 'sem_bits', 'UIG_bits', 'combined_label'}
+        required = {'conversation', 'turn', 'sem_bits', 'UIG_bits'}
         if not required <= set(reader.fieldnames or []):
             raise ValueError(f'{path}: missing required columns')
         for number, row in enumerate(reader, 2):
             try:
                 key = (row['conversation'], int(row['turn']))
-                values = (float(row['sem_bits']), float(row['UIG_bits']), row['combined_label'])
+                values = tuple(float(row[column]) if row[column] else None
+                               for column in ('sem_bits', 'UIG_bits'))
             except (ValueError, TypeError, KeyError) as exc:
                 raise ValueError(f'{path}:{number}: invalid key or numeric value') from exc
             if not key[0] or key in rows:
                 raise ValueError(f'{path}:{number}: empty or duplicate key')
-            if not all(math.isfinite(value) for value in values[:2]):
+            if not all(value is None or math.isfinite(value) for value in values):
                 raise ValueError(f'{path}:{number}: non-finite score')
             rows[key] = values
     return rows
@@ -428,13 +429,15 @@ def compare(old, new, tolerance=1e-4):
     common = old.keys() & new.keys()
     result = {'old_rows': len(old), 'new_rows': len(new),
               'missing_keys': len(old.keys() - new.keys()),
-              'extra_keys': len(new.keys() - old.keys()), 'label_mismatches': 0,
+              'extra_keys': len(new.keys() - old.keys()),
               'sem_bits_mismatches': 0, 'UIG_bits_mismatches': 0,
               'max_abs_sem_bits': 0., 'max_abs_UIG_bits': 0.}
     for key in common:
         a, b = old[key], new[key]
-        result['label_mismatches'] += a[2] != b[2]
         for index, column in enumerate(('sem_bits', 'UIG_bits')):
+            if a[index] is None or b[index] is None:
+                result[column + '_mismatches'] += a[index] != b[index]
+                continue
             error = abs(a[index] - b[index])
             result['max_abs_' + column] = max(result['max_abs_' + column], error)
             result[column + '_mismatches'] += error > tolerance
@@ -456,7 +459,7 @@ def compare_main(argv=None):
         return 2
     for name, value in result.items():
         print(f'{name}: {value}')
-    equal = not any(result[key] for key in ('missing_keys', 'extra_keys', 'label_mismatches',
+    equal = not any(result[key] for key in ('missing_keys', 'extra_keys',
                                            'sem_bits_mismatches', 'UIG_bits_mismatches'))
     print('MATCH' if equal else 'DIFFERENT')
     return 0 if equal else 1

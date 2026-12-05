@@ -1,7 +1,9 @@
 # Reproducible joint pilot
 
 The former combined.py is now `python -m promptwork score`. Models and formulas
-are unchanged. Use the same prepared JSONL, selection flags, snapshots and dtype
+are unchanged for subsequent user UIG values. Observer labels and diagnostics
+have been removed, and the initial task has no UIG. Use the same prepared JSONL,
+selection flags, snapshots and dtype
 when comparing with an earlier run; source paths/timestamps/git metadata differ.
 The final assistant candidate is a reference proxy, not factual ground truth.
 
@@ -43,15 +45,15 @@ should use a planned random sample instead of Gaussian-top selection.
 The pipeline scores Gaussian for every selected eligible conversation. The
 all/random/top switch chooses observer-judged conversations. Hindsight scores only
 those judged conversations and shares the already loaded observer; first user
-turns have no hindsight. Temporary sem_low is the median non-first user gain of
-the selected pool unless explicitly set; this is not a validated threshold.
+turns have neither observer UIG nor hindsight. Category thresholds have been removed.
 
-Outputs: common numeric-only turns.csv, original combined_turns.csv and
-screened_turns.csv, selected_hashes.txt, run_manifest.json, run.log, quadrants.png,
-and with hindsight three_axes.png. selected_dialogues.jsonl and review.jsonl retain
-private text/candidates; do not display or publish them. The new table preserves
-numeric observer diagnostics including JS_shift/model_misinfo_event/max_sim_prev_user.
-Special EOS is allowed in model metadata; no decoded dataset tokens are exported.
+Outputs: common numeric-only turns.csv, combined_turns.csv and
+screened_turns.csv, selected_hashes.txt, run_manifest.json, run.log, axes.png,
+and with hindsight three_axes.png. Scatter plots have no automatic categories or
+thresholds. selected_dialogues.jsonl retains private text; do not display or
+publish it. The pipeline no longer exports review.jsonl, observer labels or
+auxiliary observer diagnostics. Special EOS is allowed in model metadata; no
+decoded dataset tokens are exported.
 
 ```sh
 python -m promptwork compare OLD_RUN NEW_RUN
