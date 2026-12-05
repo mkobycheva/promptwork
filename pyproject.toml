@@ -21,7 +21,6 @@ include = ["promptwork*"]
 
 [tool.setuptools.package-data]
 "promptwork.loaders" = ["fixtures/*.json"]
-"promptwork.hindsight" = ["controls.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

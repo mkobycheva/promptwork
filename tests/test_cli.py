@@ -51,15 +51,12 @@ def test_matching_completed_run_resumes_and_changed_parameters_rejected(tmp_path
         main([*args,'--resume','--seed','99'])
 
 
-def test_dispatch_preparation_and_controls_without_loading(monkeypatch):
+def test_dispatch_preparation_without_loading(monkeypatch):
     from promptwork.loaders import wildchat
-    from promptwork.hindsight import controls
     calls=[]
     monkeypatch.setattr(wildchat,'main',lambda argv:calls.append(('prepare',argv)))
-    monkeypatch.setattr(controls,'main',lambda argv:calls.append(('controls',argv)))
     main(['prepare','wildchat','--shards','0','--yes'])
-    main(['controls','--model','/local/model'])
-    assert calls==[('prepare',['--shards','0','--yes']),('controls',['--model','/local/model'])]
+    assert calls==[('prepare',['--shards','0','--yes'])]
 
 
 def test_relative_inputs_resolve_against_working_directory(monkeypatch,tmp_path):

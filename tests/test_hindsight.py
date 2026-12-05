@@ -10,11 +10,14 @@ import sys
 
 import numpy as np
 import pytest
-from promptwork.hindsight import extract_interactions, summarize_advantages
-from promptwork.hindsight.scorer import HINDSIGHT_TEMPLATE, prepare, score_interactions, hindsight_messages
+from promptwork.hindsight import extract_interactions
+from promptwork.token_scoring import summarize_advantages
+from promptwork.hindsight import HINDSIGHT_TEMPLATE, prepare, score_interactions, hindsight_messages
 from promptwork.token_scoring import (FakeBackend, FakeTokenizer, prompt_ids, response_ids,
                                       batched_logprobs, preflight, SkipScoring)
-from promptwork.hindsight import cli
+from promptwork import pipeline
+from promptwork.__main__ import main
+from promptwork.reporting import TURN_COLUMNS
 from promptwork.loaders.selection import select_dialogues
 
 
@@ -92,7 +95,7 @@ def test_fake_position_sign_and_two_means():
     assert row['mean_A'] == row['mean_abs_A'] == .25
     for key in ('mean_A', 'mean_abs_A'):
         assert row[key + '_bits'] == pytest.approx(row[key] / math.log(2))
-    assert set(row) == {'id','source','language','msg_index','user_turn_no', *cli.METRICS,'skip_reason'}
+    assert set(row) == {'id','source','language','msg_index','user_turn_no', 'mean_A','mean_abs_A','mean_A_bits','mean_abs_A_bits','skip_reason'}
     other = summarize_advantages([-2,-2,-2], [-3,-1,-2])
     assert other['mean_A'] == 0 and other['mean_abs_A'] == pytest.approx(2/3)
 
@@ -145,38 +148,6 @@ def input_file(path):
     return path
 
 
-def test_cli_artifacts_sampler_force_no_text(monkeypatch, tmp_path):
-    monkeypatch.setattr(cli, 'HFBackend', lambda **kw: FakeBackend())
-    source = input_file(tmp_path/'input.jsonl')
-    model = tmp_path/'model';model.mkdir()
-    out = tmp_path/'run'
-    args = ['--input',str(source),'--model',str(model),'--languages','English',
-            '--n-per-language','5','--seed','42','--run-dir',str(out),
-            '--preflight']
-    assert cli.main(args) == 0
-    with (out/'hindsight_interactions.csv').open() as f:
-        reader = csv.DictReader(f);rows=list(reader)
-        assert reader.fieldnames == cli.FIELDS
-    assert len(rows) == 10 and all(int(r['msg_index']) in (2,4) for r in rows)
-    assert not any(k in rows[0] for k in ('response','followup','history','token','token_ids'))
-    manifest = json.loads((out/'run_manifest.json').read_text())
-    for key in ('model_path','model_snapshot','hindsight_template','k_messages','seed',
-                'versions','git_commit','wall_seconds','max_prompt_tokens','max_response_tokens',
-                'append_eos','input_sha256','selection','status','preflight'):
-        assert key in manifest
-    assert manifest['status'] == 'completed' and manifest['hindsight_template'] == HINDSIGHT_TEMPLATE
-    assert manifest['preflight']['passed']
-    chosen, _ = select_dialogues(source,'English',5,5,42,4,20)
-    expected = ''.join(f'{r["id"]}\t{r["language"]}\n' for r in chosen)
-    assert (out/'selected_hashes.txt').read_text() == expected
-    assert not (out/'advantages.npz').exists()
-    with pytest.raises(FileExistsError):
-        cli.main(args)
-    (out/'unrelated.txt').write_text('synthetic')
-    assert cli.main(args+['--force']) == 0
-    assert (out/'unrelated.txt').exists()
-
-
 def test_no_torch_import_on_package_import():
     code = 'import sys; import promptwork.hindsight; assert "torch" not in sys.modules; assert "transformers" not in sys.modules'
     result = subprocess.run([sys.executable,'-c',code], env={**os.environ,'HF_HUB_OFFLINE':'1'},
@@ -211,54 +182,6 @@ def load_summarizer():
     return module
 
 
-@pytest.mark.parametrize('raises', [False,True])
-def test_failed_preflight_is_persisted_and_stops_cli(monkeypatch,tmp_path,raises):
-    class BadBatch(FakeBackend):
-        def batch_token_logprobs(self,prompts,responses):
-            if raises:
-                raise ValueError('Synthetic backend failure')
-            values=super().batch_token_logprobs(prompts,responses)
-            return [a + (.5 if len(prompts)>1 else 0) for a in values]
-    monkeypatch.setattr(cli,'HFBackend',lambda **kw: BadBatch())
-    source=input_file(tmp_path/'input.jsonl');out=tmp_path/'run';model=tmp_path/'model';model.mkdir()
-    args=['--input',str(source),'--model',str(model),'--run-dir',str(out),'--preflight']
-    with pytest.raises(RuntimeError,match='preflight'):
-        cli.main(args)
-    manifest=json.loads((out/'run_manifest.json').read_text())
-    assert manifest['status']=='failed' and manifest['preflight_requested']
-    assert manifest['preflight']['passed'] is False
-    assert manifest['preflight']['max_abs_difference']==(None if raises else .5)
-    assert not (out/'hindsight_interactions.csv').exists()
-    assert manifest['preflight']['rtol']==manifest['preflight']['atol']==1e-4
-
-
-def test_fake_csv_manifest_and_full_summary_integration(monkeypatch,tmp_path):
-    monkeypatch.setattr(cli,'HFBackend',lambda **kw: FakeBackend())
-    source=input_file(tmp_path/'input.jsonl');model=tmp_path/'model';model.mkdir()
-    out=tmp_path/'main_wildchat'
-    cli.main(['--input',str(source),'--model',str(model),'--run-dir',str(out),
-              '--languages','English','--n-per-language','5','--seed','42','--preflight'])
-    manifest=json.loads((out/'run_manifest.json').read_text())
-    with (out/'hindsight_interactions.csv').open() as stream:
-        reader=csv.DictReader(stream);rows=list(reader);fields=reader.fieldnames
-    assert manifest['csv_schema']=={'version':4,'columns':fields}
-    assert manifest['preflight']['passed'] and manifest['preflight']['max_abs_difference']==0
-    chosen,_=select_dialogues(source,'English',5,5,42,4,20)
-    interactions=extract_interactions(list(chosen))
-    backend=FakeBackend()
-    for row,item in zip(rows,interactions):
-        prepared=prepare(item,backend.tokenizer)
-        base=backend.token_logprobs(prepared.base_prompt,prepared.response)
-        hind=backend.token_logprobs(prepared.after_prompt,prepared.response)
-        assert float(row['mean_A'])==pytest.approx((hind-base).mean())
-        assert float(row['mean_abs_A'])==pytest.approx(np.abs(hind-base).mean())
-    load_summarizer().summarize(tmp_path)
-    text=(tmp_path/'SUMMARY.md').read_text()
-    assert 'Preflight: PASSED' in text and 'max abs difference' in text
-    assert 'Mean | Median' in text and 'hindsight_bits_per_token' in text and 'hindsight_abs_bits_per_token' in text
-    assert all(word not in text for word in ('specificity','bootstrap','AZB','signal','c00'))
-
-
 def test_summary_displays_failed_preflight(tmp_path):
     out=tmp_path/'main_wildchat';out.mkdir()
     (out/'run_manifest.json').write_text(json.dumps({'status':'failed',
@@ -266,38 +189,6 @@ def test_summary_displays_failed_preflight(tmp_path):
     load_summarizer().summarize(tmp_path)
     text=(tmp_path/'SUMMARY.md').read_text()
     assert 'Preflight: FAILED' in text and 'one-by-one): 0.5' in text
-
-
-def test_requested_preflight_records_setup_failure_even_without_interactions(monkeypatch,tmp_path):
-    def unavailable(**kw):
-        raise ValueError('Synthetic setup failure')
-    monkeypatch.setattr(cli,'HFBackend',unavailable)
-    source=tmp_path/'empty.jsonl';source.write_text('');model=tmp_path/'model';model.mkdir()
-    out=tmp_path/'run'
-    with pytest.raises(ValueError):
-        cli.main(['--input',str(source),'--model',str(model),'--run-dir',str(out),'--preflight'])
-    manifest=json.loads((out/'run_manifest.json').read_text())
-    assert manifest['preflight']=={'passed':False,'max_abs_difference':None,
-                                  'rtol':1e-4,'atol':1e-4,'error_type':'ValueError'}
-    assert manifest['status']=='failed'
-
-
-def test_unified_cli_rejects_failed_smoke_preflight(monkeypatch,tmp_path):
-    from promptwork.__main__ import main
-    source=tmp_path/'input.jsonl'
-    rows=[{'conversation_hash':'a','language':'English',
-           'turns':conversation()['turns']}]
-    source.write_text(''.join(json.dumps(r)+'\n' for r in rows))
-    model=tmp_path/'model';model.mkdir();out=tmp_path/'output'
-    monkeypatch.setattr(cli,'HFBackend',lambda **kw: FakeBackend())
-    monkeypatch.setattr(cli,'preflight',lambda *args:{'passed':False,'max_abs_difference':.5})
-    with pytest.raises(RuntimeError,match='preflight did not pass'):
-        main(['score','--axes','hindsight','--input',str(source),'--model',str(model),
-              '--run-dir',str(out),'--n-per-language','10','--preflight'])
-    manifest=json.loads((out/'run_manifest.json').read_text())
-    assert manifest['status']=='failed' and manifest['preflight']['passed'] is False
-    assert manifest['preflight']['max_abs_difference']==.5
-    assert not (out/'hindsight_interactions.csv').exists()
 
 
 def test_only_actual_followup_passes_are_scored_and_output_is_deterministic():
@@ -322,7 +213,7 @@ def test_only_actual_followup_passes_are_scored_and_output_is_deterministic():
 def test_removed_flags_are_rejected_without_creating_run_directory(tmp_path,flag):
     out = tmp_path/'run'
     with pytest.raises(SystemExit):
-        cli.main(['--toy','--run-dir',str(out),flag])
+        main(['score','--axes','hindsight','--toy','--run-dir',str(out),flag])
     assert not out.exists()
 
 
@@ -334,3 +225,72 @@ def test_shared_numpy_spearman_hand_computed(x,y,expected):
     assert correlation([1,1],[1,2]) is None
     assert correlation([1],[2]) is None
     assert correlation([],[]) is None
+
+
+def test_hindsight_only_uses_common_selection_schema_and_scores(tmp_path):
+    source=input_file(tmp_path/'input.jsonl');out=tmp_path/'run'
+    args=['score','--axes','hindsight','--toy','--input',str(source),'--language','English',
+          '--limit','5','--select','all','--seed','42','--preflight','--run-dir',str(out)]
+    main(args)
+    with (out/'turns.csv').open() as stream:
+        reader=csv.DictReader(stream);rows=list(reader)
+        assert reader.fieldnames==TURN_COLUMNS
+    assert len(rows)==15 and all(not r['information_gain_bits'] and not r['forward_bits_per_token'] for r in rows)
+    assert not (out/'hindsight_interactions.csv').exists()
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['axes']==['hindsight']
+    assert manifest['token_policy']['hindsight_template']==HINDSIGHT_TEMPLATE
+    assert manifest['token_policy']['append_eos'] is True
+    assert manifest['preflight']['passed'] and manifest['preflight']['max_abs_difference']==0
+    chosen,_=select_dialogues(source,'English',5,1,42,4,20);chosen=list(chosen)
+    expected=''.join(f"{c['id']}\t{c['language']}\n" for c in chosen)
+    assert (out/'selected_hashes.txt').read_text()==expected
+    items={(i.id,i.msg_index):i for i in extract_interactions(chosen)}
+    backend=FakeBackend()
+    for row in rows:
+        if row['user_turn_no']=='1':
+            assert row['hindsight_bits_per_token']=='' and row['hindsight_skip_reason']=='initial_user_turn'
+            continue
+        item=items[row['conversation_id'],int(row['msg_index'])]
+        prepared=prepare(item,backend.tokenizer)
+        base=backend.token_logprobs(prepared.base_prompt,prepared.response)
+        after=backend.token_logprobs(prepared.after_prompt,prepared.response)
+        assert float(row['hindsight_bits_per_token'])==pytest.approx((after-base).mean()/math.log(2))
+        assert float(row['hindsight_abs_bits_per_token'])==pytest.approx(np.abs(after-base).mean()/math.log(2))
+    before=(out/'turns.csv').read_bytes()
+    main([*args,'--resume'])
+    assert (out/'turns.csv').read_bytes()==before
+    with pytest.raises(FileExistsError):main(args)
+    main(['summarize',str(out)])
+    text=(out/'SUMMARY.md').read_text()
+    assert 'Preflight: PASSED' in text and 'hindsight_bits_per_token' in text
+    assert all(word not in text for word in ('AZB','signal','c00'))
+
+
+@pytest.mark.parametrize('raises',[False,True])
+def test_hindsight_preflight_failure_is_recorded_in_common_manifest(monkeypatch,tmp_path,raises):
+    class BadBatch(FakeBackend):
+        def batch_token_logprobs(self,prompts,responses):
+            if raises:raise ValueError('Synthetic backend failure')
+            return [a+(.5 if len(prompts)>1 else 0) for a in super().batch_token_logprobs(prompts,responses)]
+    monkeypatch.setattr(pipeline,'FakeBackend',BadBatch)
+    out=tmp_path/'run'
+    with pytest.raises(RuntimeError,match='preflight'):
+        main(['score','--axes','hindsight','--toy','--preflight','--run-dir',str(out)])
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['status']=='failed' and manifest['preflight_requested']
+    assert manifest['preflight']['passed'] is False
+    assert manifest['preflight']['max_abs_difference']==(None if raises else .5)
+    assert not (out/'turns.csv').exists()
+
+
+def test_requested_preflight_records_backend_setup_failure(monkeypatch,tmp_path):
+    def unavailable():raise ValueError('Synthetic setup failure')
+    monkeypatch.setattr(pipeline,'FakeBackend',unavailable)
+    out=tmp_path/'run'
+    with pytest.raises(ValueError):
+        main(['score','--axes','hindsight','--toy','--preflight','--run-dir',str(out)])
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['preflight']=={'passed':False,'max_abs_difference':None,
+                                  'rtol':1e-4,'atol':1e-4,'error_type':'ValueError'}
+    assert manifest['status']=='failed'

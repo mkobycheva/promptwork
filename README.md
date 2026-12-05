@@ -92,32 +92,60 @@ labels are removed. The hindsight template remains unchanged.
 Selected-dialogue JSONL still contains text and must stay local. Exact dialogue
 selection is reproducible; floating-point results can differ across hardware, dtype and library versions.
 
-## Synthetic hindsight control
+## Score the synthetic dialogues
+
+The dataset is [data/synthetic_dialogues.jsonl](data/synthetic_dialogues.jsonl):
+12 invented cases, four three-exchange variants each, 48 dialogues and 144 user
+turns. It uses exactly the same JSONL schema and score command as real dialogues.
 
 ```sh
-python -m promptwork controls --model /path/to/local/snapshot --device cuda --dtype float16 --run-dir results/controls-new
+python -m promptwork score --axes information-gain,forward,hindsight \
+  --input data/synthetic_dialogues.jsonl --language English \
+  --limit 48 --select all --seed 42 --toy --run-dir results/synthetic-toy
 ```
 
-Twelve invented cases test whether explicit corrections reduce error-token
-probabilities more than other tokens. The project-defined, pre-registered criterion
-is lower correction localization than both same-topic and unrelated controls in
-at least 10/12 cases for each comparison; it is not a literature criterion.
-The `empty` follow-up measures the effect of the fixed hindsight block alone.
-Each case also contains four complete three-exchange dialogue variants with a
-shared correct final answer, for comparing the axes on the same synthetic inputs.
+For neural scores, replace --toy with --real and provide --model /path/to/local/snapshot,
+--device, --dtype and --embed-batch-size as for any other input. Both models must
+already be cached. Run summarize on the resulting directory to write SUMMARY.md.
+All model axes use the same CLI and selection defaults.
+Use --limit 48 --select all to score every synthetic variant. --resume checks the
+same parameters and input-file hash; there is no separate controls command.
 
-## Layout and work left
+Variants are correction, same_topic, unrelated and thanks, recorded in each
+record's meta alongside scenario_id and error_text. The shared correct final
+answer is scripted in all four variants: this tests metric behaviour against a
+common reference, not whether filler causes real models to correct themselves.
+The old localization runner and its 10/12 criterion report are retired.
 
-- `promptwork/gaussian/`: Gaussian posterior, weighting and segmentation.
-- `promptwork/forward.py`: full-reference Forward interaction preparation.
-- `promptwork/token_scoring.py`: shared token backend, limits, means and preflight.
-- `promptwork/hindsight/`: token scoring, interactions and synthetic controls.
-- `promptwork/loaders/`: schema, streaming reader, selection and pinned sources.
-- `promptwork/models.py`: common offline model loading.
-- `promptwork/pipeline.py`: selection, axis orchestration and run management.
-- `promptwork/reporting.py`, `plotting.py`: outputs and analysis.
-- `colab/combined.ipynb`: manual GPU run using the same CLI.
-- `tests/`: one offline test suite; `examples/`: API demonstrations and an offline dialogue viewer.
+## Where things live
+
+```text
+promptwork/                    Python package
+  gaussian/                    Information Gain: posterior, weighting, segmentation
+  forward.py                   Forward: target and before/after contexts
+  hindsight.py                 Hindsight: target, fixed template and contexts
+  interactions.py              Shared interaction record and history window
+  token_scoring.py             Shared token probabilities, means and length limits
+  models.py                    Shared offline model loading
+  loaders/                     JSONL schema, reader, selection, dataset preparation
+  pipeline.py                  Runs the axes and joins results by user turn
+  reporting.py, plotting.py    Tables, summaries and figures
+  __main__.py                  python -m promptwork
+data/                          synthetic_dialogues.jsonl is tracked; other datasets are local
+configs/                       Run parameters
+examples/                      API examples and the local dialogue viewer
+scripts/                       Manual scorer diagnostic
+tests/                       Offline tests
+docs/                        Technical details and pilot instructions
+```
+
+Forward is the implementation in [promptwork/forward.py](promptwork/forward.py).
+Its counterpart is [hindsight.py](promptwork/hindsight.py); both reuse
+[interactions.py](promptwork/interactions.py) and
+[token_scoring.py](promptwork/token_scoring.py). Models are
+loaded by models.py and runs are coordinated by pipeline.py. Dataset files live
+outside metric implementations. Only data/synthetic_dialogues.jsonl is tracked in data/; all other data files
+and results/ remain ignored. Local notebook/viewer changes are maintained separately.
 
 Next: build a labelled development/test dataset, finish numerical comparison with
 the authors' scorer, investigate the positive control, and validate each axis

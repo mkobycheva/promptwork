@@ -1,5 +1,5 @@
 """Forward influence on the full last nonempty assistant reply, a reference proxy."""
-from .hindsight.interactions import Interaction, history_window
+from .interactions import Interaction, history_window
 from .token_scoring import prepare_pair, score_changes
 
 FORWARD_PROBE = "Based only on the conversation above, what is the correct final answer? Reply with the answer only."

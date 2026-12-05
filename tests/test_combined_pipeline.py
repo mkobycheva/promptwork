@@ -97,13 +97,13 @@ def test_numeric_comparison_includes_five_scores_and_missing_values(tmp_path):
     assert compare(first,second)['forward_bits_per_token_mismatches']==1
 
 
-def test_all_48_synthetic_dialogues_align_both_directions(monkeypatch,tmp_path):
-    from promptwork.hindsight.controls import load_cases
-    from promptwork.loaders.schema import from_disk
-    cases=[from_disk(d) for c in load_cases() for d in c['dialogues']]
-    monkeypatch.setattr(pipeline,'load_fixtures',lambda:cases)
+def test_all_48_synthetic_dialogues_align_both_directions(tmp_path):
+    source=tmp_path/'synthetic.jsonl'
+    source.write_bytes((Path(__file__).resolve().parents[1]/'data/synthetic_dialogues.jsonl').read_bytes())
     out=tmp_path/'run'
-    main(['score','--axes','information-gain,forward,hindsight','--toy','--run-dir',str(out)])
+    args=['score','--axes','information-gain,forward,hindsight','--toy','--input',str(source),
+          '--language','English','--limit','48','--select','all','--seed','42','--run-dir',str(out)]
+    main(args)
     frame=pd.read_csv(out/'turns.csv')
     assert len(frame)==144 and len(frame.conversation_id.unique())==48
     assert frame.loc[frame.user_turn_no==1,['forward_bits_per_token','hindsight_bits_per_token']].isna().all().all()
@@ -111,6 +111,18 @@ def test_all_48_synthetic_dialogues_align_both_directions(monkeypatch,tmp_path):
     for axis in ('forward','hindsight'):
         assert frame.loc[frame.user_turn_no>1,axis+'_bits_per_token'].notna().all()
         assert frame.loc[frame.user_turn_no>1,axis+'_skip_reason'].isna().all()
+    assert not {'controls.csv','controls_SUMMARY.md','controls_manifest.json'}.intersection(p.name for p in out.iterdir())
+    assert (out/'three_axes.png').exists() and (out/'axes.png').exists()
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['input']['sha256']==pipeline.sha256_file(source)
+    assert len(manifest['judged_hashes'])==48
+    before=(out/'turns.csv').read_bytes()
+    main([*args,'--resume'])
+    assert (out/'turns.csv').read_bytes()==before
+    with pytest.raises(FileExistsError):main(args)
+    source.write_text(source.read_text()+'\n')
+    with pytest.raises(ValueError,match='Input changed'):
+        main([*args,'--resume'])
 
 
 def test_failed_joint_preflight_stops_before_scoring(monkeypatch,tmp_path):

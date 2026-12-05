@@ -18,13 +18,8 @@ promptwork/
     segment.py            evidence segmentation
   forward.py              final-reference interaction extraction and prompts
   token_scoring.py         shared token backend, paired scoring, limits and preflight
-  hindsight/
-    __init__.py
-    interactions.py       x/y/o extraction, indices and shared K-message window
-    scorer.py             fixed hindsight template and shared-scorer adapter
-    cli.py                internal standalone argument/output handling
-    controls.py           invented positive control
-    controls.json         twelve cases, unchanged
+  hindsight.py            fixed template, interaction extraction and contexts
+  interactions.py         shared interaction record and K-message history window
   loaders/
     __init__.py
     schema.py             common conversation representation
@@ -40,6 +35,7 @@ promptwork/
   pipeline.py              file scoring, screening, axis joins, run lifecycle
   reporting.py             common CSV, manifests, summaries, regression comparison
   plotting.py              numeric two-axis and three-axis scatter figures
+data/synthetic_dialogues.jsonl  48 invented dialogues in standard input format
 ```
 
 Examples `check_embedder.py` and `demo.py` illustrate the embedding/Gaussian API.
@@ -52,15 +48,14 @@ python -m promptwork prepare --help
 python -m promptwork score --axes information-gain --help
 python -m promptwork score --axes forward --help
 python -m promptwork score --axes hindsight --help
-python -m promptwork controls --help
 python -m promptwork summarize --help
 python -m promptwork compare --help
 ```
 
-The dispatcher imports the requested command lazily. `hindsight/cli.py` contains
-argument handling, not another implementation of the metric. Old examples/
-compatibility wrappers, shell runners, separate summarizer scripts and the
-standalone forward demo are retired. New scoring runs use the common CLI.
+The dispatcher imports the requested command lazily. Forward and Hindsight each
+have one module and use the same score CLI in pipeline.py, shared interactions
+and token backend. There is no separate hindsight parser, sampler or CSV exporter.
+Old examples/ wrappers, shell runners and standalone axis demos are retired.
 
 ## Information Gain (Gaussian)
 
@@ -247,8 +242,8 @@ the chosen set; numeric values depend on model/dtype/hardware/library versions.
 
 Gaussian-only keeps seven configs: both/user_only x none/first_user/
 previous_assistant, plus assistant_only with keep_short_turns=False. Defaults:
-25 per language, top 5 languages, seed 42, 4–20 messages. Standalone hindsight uses
-the same base selection defaults. Joint runs default to limit=200, seed=0,
+25 per language, top 5 languages, seed 42, 4–20 messages. All runs that include
+Forward or Hindsight now share defaults limit=200, seed=0,
 select=random, screen_top=20; toy fixtures use all seven packaged conversations.
 All model axes use language/message eligibility and the shared sorted-hash seeded
 sampler, without a candidate eligibility filter. This can change selected hashes
@@ -287,15 +282,17 @@ models.py owns pinned cache lookup, local-only language model loading, device,
 dtype, seed and embedding preparation. Neural imports are lazy. Language models
 load in eval mode; all scoring uses no_grad. Embeddings stay float32, L2-normalized,
 batch size 32 by default (--embed-batch-size 1 for small GPUs). Joint forward dtype
-is float32 by default, auto device CUDA then MPS then CPU. Standalone hindsight
-retains its MPS/CPU default and float32; explicit CUDA/dtype are supported.
+is float32 by default, auto device CUDA then MPS then CPU. Hindsight-only uses
+the same model-loading path and defaults.
 Model caching is manual: prepare models --config CONFIG --download enables it;
 without --download that command only checks cache. Scoring never downloads models.
 
 CLI axes are information-gain, forward and hindsight. Model flags are --model
 and --model-revision (shared by the two model-based axes); embedding flags remain
 --embed-model and --embed-revision. Old axis identifiers and model flag names are
-not aliases. The model snapshots and numerical defaults have not changed.
+not aliases. Model snapshots, formulas and token limits are unchanged. Hindsight-only
+selection/device defaults now match the common pipeline; use explicit flags for
+planned experiments rather than relying on the retired standalone defaults.
 
 All scoring commands write numeric-only turns.csv with conversation_id, source,
 language, msg_index, user_turn_no, config and axis columns. Common columns include
@@ -309,15 +306,16 @@ without dialogue totals, user_share, cumulative gain or relevance-filter counts.
 
 Scoring writes one numeric turns.csv, selected_hashes.txt, run_manifest.json and
 run.log. Joint runs retain private selected_dialogues.jsonl for replay. There is
-no combined_turns.csv, screened_turns.csv or review.jsonl. The standalone hindsight
-CSV remains during CLI consolidation. Figures axes.png and three_axes.png show
+no combined_turns.csv, screened_turns.csv, review.jsonl or standalone
+hindsight_interactions.csv. Every axis subset uses turns.csv. Figures axes.png and three_axes.png show
 signed means, without rule labels or thresholds, with zero lines on signed axes.
 Mean absolute scores are available alongside signed scores in turns.csv. Keep
 selected-dialogue files private; logs and score tables never contain dialogue text.
 
 Runs have manifests, time and logs; use --resume to skip a completed matching run.
 A parameter or input-hash change refuses resume. Incomplete outputs are preserved:
-use a new directory. Hindsight/controls retain explicit --force where supported.
+use a new directory. The former hindsight --force option is removed; use a new directory or a matching
+--resume.
 The shared summarize command reads existing numeric files; no neural model load.
 Differences in timestamps, file paths, git/source metadata and added canonical
 files are expected after refactoring. Diagnostic columns, first-turn model scores
@@ -340,26 +338,36 @@ No real models were run during the refactor. The Colab notebook keeps the earlie
 It uses --embed-batch-size 1 rather than rewriting source, and the pinned Qwen3-4B
 snapshot. Upload a freshly archived committed source ZIP plus prepared JSONL files.
 
-## Synthetic controls
+## Synthetic JSONL dataset
 
-Twelve invented English cases each have exactly one marked error and four stored
-follow-ups. The run adds empty as a fifth type without changing controls.json.
-Fast-tokenizer offsets map error_text to retained tokens; failed/ambiguous mappings
-are skipped with reasons. Overall metrics include EOS; localization groups exclude
-it. Localization = mean_A_error_tokens - mean_A_other_tokens. The project-defined
-pre-registered criterion (not from literature) requires lower correction localization
-against both same_topic and unrelated in >=10/12 cases each, with all 12 scored.
+data/synthetic_dialogues.jsonl is a normal on-disk conversation dataset,
+using conversation_hash, source=fixture, language=English and turns. It contains
+48 six-message conversations: 12 cases x four follow-up types. meta retains
+scenario_id, followup_type, error_text and the existing reference-policy metadata.
+All message texts and ids are preserved from the previous embedded controls.
+No custom loader or controls command exists: use the ordinary reader and pipeline.
 
 ```sh
-python -m promptwork controls --model /path/to/snapshot --device cuda --dtype float16 --run-dir results/controls-new
+python -m promptwork score --axes information-gain,forward,hindsight \
+  --input data/synthetic_dialogues.jsonl --language English \
+  --limit 48 --select all --seed 42 --toy --run-dir results/synthetic-toy
 ```
 
-The empty follow-up measures the effect of the fixed block alone.
-The detailed token exports and exploratory analyzer have been removed. The twelve
-cases retain four complete three-exchange dialogue variants each (48 dialogues),
-with a shared correct final answer within each case. These support comparison of
-the axes on identical synthetic conversations. The original control summary and
-its fixed criterion remain available during the scoring refactor.
+For neural scoring replace --toy with --real and supply the same cached model,
+device, dtype and embedding arguments as for a real JSONL. --limit 48 selects all
+variants; --select all evaluates all selected conversations with both model axes.
+The seed fixes their order. Standard file checksums, --resume, manifests, outputs
+and figures apply. The dataset is tracked source data rather than package runtime
+code; git archive includes it. .gitignore allows this single tracked file in data/
+and continues to ignore every other local dataset. No dataset is stored inside
+the axis implementations.
+
+Expect 144 user rows: the first turn has only Information Gain, subsequent turns
+have both influence directions when they fit the limits. Compare the four types
+within each scenario; their common final answer is scripted, not evidence that
+unrelated/thanks messages cause a real correction. The old token-localization
+runner, offset mapping, empty control and criterion report are retired. Historical
+results remain unchanged; the new experiment does not reuse the old criterion.
 
 ## Tests and work left
 

@@ -123,7 +123,8 @@ def run_experiment(args,out_dir,manifest):
     print(f'Conversations: eligible={eligible} loaded={scanned} selected={len(conversations)} (no candidate filter)')
     if not conversations: raise ValueError('No conversations selected')
     manifest['selection']={'counts':{'scanned':scanned,'eligible':eligible,'selected':len(conversations)},
-        'languages':languages,'rule':'language/message filters -> sorted hash -> Random(seed:language).sample'}
+        'languages':languages,'rule':('language/message filters -> sorted hash -> Random(seed:language).sample'
+                                    if args.jsonl else 'all packaged fixtures; selection flags ignored')}
     manifest['ig_config']=asdict(config)
     (out_dir/'selected_hashes.txt').write_text(''.join(f"{c['id']}\t{c['language']}\n" for c in conversations))
     with (out_dir/'selected_dialogues.jsonl').open('w',encoding='utf-8') as target:
@@ -209,6 +210,7 @@ def main(argv=None,axes=None):
     out_dir.mkdir(parents=True,exist_ok=False)
     started=time.monotonic()
     manifest={'status':'running','parameters':vars(args),'axes':args.axes,'versions':versions(),
+              'preflight_requested':args.preflight or args.real and args.dtype=='float32','preflight':None,
               'source':source_provenance(),'utc_timestamp':datetime.now(timezone.utc).isoformat()}
     try:
         with (out_dir/'run.log').open('w') as log:
@@ -216,6 +218,9 @@ def main(argv=None,axes=None):
                 run_experiment(args,out_dir,manifest)
         manifest['status']='completed'
     except Exception as error:
+        if manifest['preflight_requested'] and manifest['preflight'] is None:
+            manifest['preflight']={'passed':False,'max_abs_difference':None,
+                'rtol':1e-4,'atol':1e-4,'error_type':type(error).__name__}
         manifest.update(status='failed',error={'type':type(error).__name__,
             'conversation_id':getattr(error,'conversation_id',None)})
         (out_dir/'error.txt').write_text(type(error).__name__)

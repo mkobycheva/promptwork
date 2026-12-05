@@ -1,18 +1,30 @@
-"""Extract logged assistant-response/user-followup interactions without reindexing."""
-from dataclasses import dataclass
+"""Hindsight prompt construction; token scoring is shared with Forward."""
+from .token_scoring import prepare_pair, score_changes
+from .interactions import Interaction, history_window
 from collections.abc import Iterable
 
+# Kleine Buening et al., arXiv:2603.12273; public reference repository:
+# https://github.com/lasgroup/user_interactions (Apache-2.0). Independent measurement implementation.
+HINDSIGHT_TEMPLATE = (
+    '=== HINDSIGHT CONTEXT ===\n'
+    '[The following is a future user message. Use this to guide your answer to the user prompt.]\n'
+    '{followup}'
+)
 
-@dataclass(frozen=True)
-class Interaction:
-    id: str
-    source: str
-    language: str
-    msg_index: int
-    user_turn_no: int
-    history: list[dict]
-    response: str
-    followup: str
+
+def hindsight_messages(history, followup):
+    return [*history, {'role':'assistant',
+                      'content':HINDSIGHT_TEMPLATE.format(followup=followup.strip())}]
+
+
+def prepare(interaction, tokenizer, **limits):
+    return prepare_pair(tokenizer, interaction.history,
+                        hindsight_messages(interaction.history, interaction.followup),
+                        interaction.response, **limits)
+
+
+def score_interactions(interactions, backend, **limits):
+    return score_changes(interactions, backend, prepare, **limits)
 
 
 def extract_interactions(conversations: Iterable[dict], k_messages: int = 5) -> list[Interaction]:
@@ -38,15 +50,3 @@ def extract_interactions(conversations: Iterable[dict], k_messages: int = 5) -> 
     return result
 
 
-def history_window(messages, k_messages=5):
-    """Choose the history once; never shrink it again after adding a follow-up."""
-    if k_messages < 1:
-        raise ValueError('k_messages must be positive')
-    history = [{'role':m['role'],'content':m['content']}
-               for m in messages if m['content'].strip()][-k_messages:]
-    while history and history[0]['role'] == 'assistant':
-        history.pop(0)
-    if any(m['role'] != ('user' if i % 2 == 0 else 'assistant')
-           for i,m in enumerate(history)):
-        return []
-    return history

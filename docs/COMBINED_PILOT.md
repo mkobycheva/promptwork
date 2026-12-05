@@ -67,3 +67,8 @@ new run directory. Local notebooks should use turns.csv as their completion
 marker, rather than combined_turns.csv. The local notebook and dialogue viewer
 are not edited by this implementation step; their legacy candidate-eligibility
 indicator is no longer the pipeline's eligibility rule.
+
+For the fixed synthetic pilot, use the same score command with
+--input data/synthetic_dialogues.jsonl --language English --limit 48 --select all.
+Use --toy for an offline smoke test or --real with cached snapshots for neural
+scores. There is no separate controls command, loader or result format.

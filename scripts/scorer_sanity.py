@@ -21,9 +21,9 @@ import numpy as np
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from promptwork.hindsight.controls import load_cases
+from promptwork.loaders.reader import read_jsonl
 from promptwork.token_scoring import HFBackend, batched_logprobs, prompt_ids, response_ids
-from promptwork.hindsight.scorer import hindsight_messages
+from promptwork.hindsight import hindsight_messages
 
 
 def naive_logprobs(model, prompt, response, device):
@@ -52,12 +52,14 @@ def main():
     model.to(device=args.device, dtype=getattr(torch, args.dtype)).eval()
     backend = HFBackend.from_loaded_model(model, tok)
     device = backend.device
-    case = next(c for c in load_cases() if c['id'] == args.case)
+    dialogue = next(c for c in read_jsonl(Path(__file__).resolve().parents[1] /
+        'data/synthetic_dialogues.jsonl') if c['meta']['scenario_id'] == args.case
+        and c['meta']['followup_type'] == 'correction')
     print(f"model={path}\nparam dtype={next(model.parameters()).dtype} device={device}")
     print(f"eos_token={tok.eos_token!r} pad_token={tok.pad_token!r}")
 
-    base = prompt_ids(tok, case['messages_x'])
-    hind = prompt_ids(tok, hindsight_messages(case['messages_x'], case['followups']['correction']))
+    base = prompt_ids(tok, dialogue['turns'][:1])
+    hind = prompt_ids(tok, hindsight_messages(dialogue['turns'][:1], dialogue['turns'][2]['content']))
     print('\n[A] base prompt tail:     ', repr(tok.decode(base[-60:])))
     print('[A] hindsight prompt tail:', repr(tok.decode(hind[-110:])))
 
@@ -78,7 +80,7 @@ def main():
     print(f'[C] mean logp of greedy tokens (backend): {lp_backend.mean():.3f}   (expect > about -1)')
     print(f'[D] max |backend - naive| on greedy tokens: {np.abs(lp_backend - lp_naive).max():.4f}')
 
-    resp = response_ids(tok, case['y'])
+    resp = response_ids(tok, dialogue['turns'][1]['content'])
     syn_backend = batched_logprobs(backend, [base], [resp], 1)[0]
     syn_naive = naive_logprobs(model, base, resp, device)
     print(f'\n[D] max |backend - naive| on invented response: {np.abs(syn_backend - syn_naive).max():.4f}')
