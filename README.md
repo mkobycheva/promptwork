@@ -82,8 +82,7 @@ can differ across hardware, dtype and library versions.
 ## Synthetic hindsight control
 
 ```sh
-python -m promptwork controls --model /path/to/local/snapshot --device cuda --dtype float16 --run-dir results/controls-new --dump-tokens
-python -m promptwork analyze-controls --input results/controls-new/controls_tokens.csv
+python -m promptwork controls --model /path/to/local/snapshot --device cuda --dtype float16 --run-dir results/controls-new
 ```
 
 Twelve invented cases test whether explicit corrections reduce error-token
@@ -91,9 +90,8 @@ probabilities more than other tokens. The project-defined, pre-registered criter
 is lower correction localization than both same-topic and unrelated controls in
 at least 10/12 cases for each comparison; it is not a literature criterion.
 The `empty` follow-up measures the effect of the fixed hindsight block alone.
-`--dump-tokens` writes synthetic-only token diagnostics, including flagged EOS rows.
-The exploratory report is separate from the unchanged pre-registered criterion.
-Specificity near zero or negative is possible and is reported as observed.
+Each case also contains four complete three-exchange dialogue variants with a
+shared correct final answer, for comparing the axes on the same synthetic inputs.
 
 ## Layout and work left
 
@@ -103,7 +101,7 @@ Specificity near zero or negative is possible and is reported as observed.
 - `promptwork/loaders/`: schema, streaming reader, selection and pinned sources.
 - `promptwork/models.py`: common offline model loading.
 - `promptwork/pipeline.py`: selection, axis orchestration and run management.
-- `promptwork/reporting.py`, `plotting.py`, `control_analysis.py`: outputs and analysis.
+- `promptwork/reporting.py`, `plotting.py`: outputs and analysis.
 - `colab/combined.ipynb`: manual GPU run using the same CLI.
 - `tests/`: one offline test suite; `examples/`: API demonstrations and an offline dialogue viewer.
 

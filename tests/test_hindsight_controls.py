@@ -10,9 +10,6 @@ from promptwork.hindsight.scorer import FakeTokenizer, response_ids
 
 
 class OffsetTokenizer(FakeTokenizer):
-    def convert_ids_to_tokens(self, ids):
-        return [self.eos_token if i == self.eos_token_id else chr(i-2) for i in ids]
-
     def __call__(self, text, add_special_tokens=False, return_offsets_mapping=False):
         encoded = super().__call__(text, add_special_tokens=add_special_tokens)
         if return_offsets_mapping:
@@ -166,28 +163,3 @@ def test_empty_uses_fixed_block_and_preserves_registered_summary():
     assert rows[-1]['followup_type'] == 'empty' and rows[-1]['mean_A'] == 0.
     assert summary(rows) == summary([r for r in rows if r['followup_type'] != 'empty'])
     assert 'PRE-REGISTERED' in summary(rows)
-
-
-def test_token_dump_columns_eos_and_lengths(tmp_path):
-    import csv
-    from promptwork.hindsight.controls import TOKEN_FIELDS, TYPES
-    case = synthetic_cases()[0]
-    backend = CorrectionBackend()
-    rows = write_results(tmp_path/'dump', backend, cases=[case], dump_tokens=True)
-    with (tmp_path/'dump'/'controls_tokens.csv').open() as stream:
-        reader = csv.DictReader(stream)
-        assert reader.fieldnames == list(TOKEN_FIELDS)
-        tokens = list(reader)
-    for kind in TYPES:
-        group = [r for r in tokens if r['followup_type'] == kind]
-        eos = [r for r in group if r['is_eos'] == 'True']
-        assert len(eos) == 1 and eos[0] == group[-1]
-        assert eos[0]['is_error_token'] == 'False'
-        assert [int(r['token_index']) for r in group[:-1]] == list(range(len(group)-1))
-        followup = '' if kind == 'empty' else case['followups'][kind].strip()
-        assert {int(r['followup_n_tokens']) for r in group} == {len(backend.tokenizer(followup)['input_ids'])}
-        assert all(float(r['A']) == float(r['logp_hind'])-float(r['logp_base']) for r in group)
-        expected = next(r for r in rows if r['followup_type'] == kind)
-        assert np.mean([abs(float(r['A'])) for r in group]) == expected['mean_abs_A']
-    write_results(tmp_path/'plain', backend, cases=[case])
-    assert not (tmp_path/'plain'/'controls_tokens.csv').exists()

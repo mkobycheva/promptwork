@@ -6,7 +6,7 @@ import sys
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__, usage='python -m promptwork COMMAND [flags]')
-    parser.add_argument('command', choices=('prepare','score','controls','analyze-controls','summarize','check-observer','compare'))
+    parser.add_argument('command', choices=('prepare','score','controls','summarize','check-observer','compare'))
     if not argv or argv[0] in ('-h','--help'):
         parser.print_help()
         return 0
@@ -47,9 +47,6 @@ def main(argv=None):
     if command == 'controls':
         from .hindsight.controls import main as controls
         return controls(rest)
-    if command == 'analyze-controls':
-        from .control_analysis import main as analyze
-        return analyze(rest)
     if command == 'summarize':
         from .reporting import main as summarize
         return summarize(rest)

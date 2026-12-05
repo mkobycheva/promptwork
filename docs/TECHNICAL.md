@@ -40,7 +40,6 @@ promptwork/
   pipeline.py              file scoring, screening, axis joins, run lifecycle
   reporting.py             common CSV, manifests, summaries, regression comparison
   plotting.py              quadrants and three-axis figure
-  control_analysis.py      exploratory synthetic-control diagnostics
 ```
 
 Examples `check_embedder.py` and `demo.py` illustrate the embedding/Gaussian API.
@@ -54,7 +53,6 @@ python -m promptwork score --axes gaussian --help
 python -m promptwork score --axes observer --help
 python -m promptwork score --axes hindsight --help
 python -m promptwork controls --help
-python -m promptwork analyze-controls --help
 python -m promptwork summarize --help
 python -m promptwork compare --help
 python -m promptwork check-observer --help
@@ -296,7 +294,7 @@ No real models were run during the refactor. The Colab notebook keeps the earlie
 It uses --embed-batch-size 1 rather than rewriting source, and the pinned Qwen3-4B
 snapshot. Upload a freshly archived committed source ZIP plus prepared JSONL files.
 
-## Synthetic controls and exploratory diagnostics
+## Synthetic controls
 
 Twelve invented English cases each have exactly one marked error and four stored
 follow-ups. The run adds empty as a fifth type without changing controls.json.
@@ -305,21 +303,17 @@ are skipped with reasons. Overall metrics include EOS; localization groups exclu
 it. Localization = mean_A_error_tokens - mean_A_other_tokens. The project-defined
 pre-registered criterion (not from literature) requires lower correction localization
 against both same_topic and unrelated in >=10/12 cases each, with all 12 scored.
-The original four-type summary is separate from exploratory diagnostics.
 
 ```sh
-python -m promptwork controls --model /path/to/snapshot --device cuda --dtype float16 --run-dir results/controls-new --dump-tokens
-python -m promptwork analyze-controls --input results/controls-new/controls_tokens.csv
+python -m promptwork controls --model /path/to/snapshot --device cuda --dtype float16 --run-dir results/controls-new
 ```
 
 The empty follow-up measures the effect of the fixed block alone.
-The optional token dump stores invented token strings, logp_base/logp_hind/A,
-response index, error/EOS flags and follow-up token lengths only in controls outputs.
-EXPLORATORY analysis does not change the pre-registered criterion.
-It reports equal-case position buckets (0,1,2,3–5,6–10,11+), localization after
-prefix drops k=0/1/2/3/5, paired sign counts, NET A_type-A_empty, length correlations
-and correction error-token tables. Missing groups show denominators. For identical
-masks raw and NET paired localization differences are algebraically identical.
+The detailed token exports and exploratory analyzer have been removed. The twelve
+cases retain four complete three-exchange dialogue variants each (48 dialogues),
+with a shared correct final answer within each case. These support comparison of
+the axes on identical synthetic conversations. The original control summary and
+its fixed criterion remain available during the scoring refactor.
 
 ## Tests and work left
 
@@ -340,6 +334,9 @@ summaries. Old internal import paths moved; the public top-level Gaussian API st
 
 Work left:
 
+- Replace Qwen3-Embedding-0.6B for the Gaussian axis in a separate future
+  experiment. Select and validate a dedicated replacement embedder; retain the
+  current Qwen embedder during the Forward/Hindsight unification and Llama pilot.
 - Assemble separately labelled development and held-out test sets from natural
   conversations, synthetic variants and consenting private conversations.
 - Complete numerical comparison with authors' scorer under matching inputs/dtype,

@@ -55,8 +55,8 @@ def test_dispatch_preparation_and_controls_without_loading(monkeypatch):
     monkeypatch.setattr(wildchat,'main',lambda argv:calls.append(('prepare',argv)))
     monkeypatch.setattr(controls,'main',lambda argv:calls.append(('controls',argv)))
     main(['prepare','wildchat','--shards','0','--yes'])
-    main(['controls','--model','/local/model','--dump-tokens'])
-    assert calls==[('prepare',['--shards','0','--yes']),('controls',['--model','/local/model','--dump-tokens'])]
+    main(['controls','--model','/local/model'])
+    assert calls==[('prepare',['--shards','0','--yes']),('controls',['--model','/local/model'])]
 
 
 def test_observer_hindsight_does_not_require_an_embedding_model(monkeypatch,tmp_path):
