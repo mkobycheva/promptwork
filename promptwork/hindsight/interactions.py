@@ -1,6 +1,5 @@
 """Extract logged assistant-response/user-followup interactions without reindexing."""
 from dataclasses import dataclass
-import random
 from collections.abc import Iterable
 
 
@@ -42,16 +41,4 @@ def extract_interactions(conversations: Iterable[dict], k_messages: int = 5) -> 
                 continue
             result.append(Interaction(conversation['id'], conversation['source'],
                 conversation['language'], j, user_count, history, response, followup['content']))
-    return result
-
-
-def null_partners(interactions: list[Interaction], seed: int = 42) -> list[int | None]:
-    """Prefer another conversation, otherwise another interaction; never self-pair."""
-    rng = random.Random(seed)
-    result = []
-    for i, item in enumerate(interactions):
-        choices = [j for j, other in enumerate(interactions) if other.id != item.id]
-        if not choices:
-            choices = [j for j in range(len(interactions)) if j != i]
-        result.append(rng.choice(choices) if choices else None)
     return result

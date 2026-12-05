@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 import numpy as np
-from .interactions import Interaction, null_partners
+from .interactions import Interaction
 from .metrics import summarize_advantages
 
 # Kleine Buening et al., arXiv:2603.12273; public reference repository:
@@ -243,40 +243,19 @@ def preflight(backend, batch_size=4):
     return result
 
 
-def score_interactions(interactions: list[Interaction], backend: Backend, *, tau=.1,
+def score_interactions(interactions: list[Interaction], backend: Backend, *,
                        max_prompt_tokens=2048, max_response_tokens=512, append_eos=True,
-                       batch_size=4, null_control=False, seed=42):
-    """Return rows, numeric advantage arrays, and aggregate truncation/null metadata."""
+                       batch_size=4) -> list[dict]:
+    """Return interaction keys and signed/absolute mean A; no auxiliary exports."""
     prepared = [prepare(i, backend.tokenizer, max_prompt_tokens, max_response_tokens, append_eos)
                 for i in interactions]
     responses = [p.response for p in prepared]
     ids = [item.id for item in interactions]
-    base = batched_logprobs(backend, [p.base_prompt for p in prepared], responses, batch_size, conversation_ids=ids)
-    hindsight = batched_logprobs(backend, [p.hindsight_prompt for p in prepared], responses, batch_size, conversation_ids=ids)
-    partners = null_partners(interactions, seed) if null_control else [None] * len(interactions)
-    null, null_removed = {}, 0
-    indices = [i for i, j in enumerate(partners) if j is not None]
-    if indices:
-        prompts = []
-        for i in indices:
-            p, removed = prompt_ids(backend.tokenizer, interactions[i].history,
-                                   interactions[partners[i]].followup, max_prompt_tokens)
-            prompts.append(p)
-            null_removed += bool(removed)
-        values = batched_logprobs(backend, prompts, [responses[i] for i in indices], batch_size,
-                                  conversation_ids=[ids[i] for i in indices])
-        null = dict(zip(indices, values))
-    rows, advantages = [], []
-    for i, (item, p) in enumerate(zip(interactions, prepared)):
-        metrics = summarize_advantages(base[i], hindsight[i], tau, null.get(i))
-        if null_control and i not in null:
-            metrics.update(mean_A_null=None, mean_abs_A_null=None,
-                           frac_abs_gt_tau_null=None, specificity=None)
-        rows.append({'id': item.id, 'source': item.source, 'language': item.language,
-                     'msg_index': item.msg_index, 'user_turn_no': item.user_turn_no, **metrics,
-                     'n_truncated': p.base_removed + p.hindsight_removed + p.response_removed,
-                     'prompt_truncated': bool(p.base_removed or p.hindsight_removed),
-                     'response_truncated': bool(p.response_removed)})
-        advantages.append(hindsight[i] - base[i])
-    return rows, advantages, {'null_unavailable': len(interactions) - len(indices) if null_control else 0,
-                              'null_prompt_truncated_interactions': null_removed}
+    base = batched_logprobs(backend, [p.base_prompt for p in prepared], responses,
+                           batch_size, conversation_ids=ids)
+    hindsight = batched_logprobs(backend, [p.hindsight_prompt for p in prepared], responses,
+                                batch_size, conversation_ids=ids)
+    return [{'id': item.id, 'source': item.source, 'language': item.language,
+             'msg_index': item.msg_index, 'user_turn_no': item.user_turn_no,
+             **summarize_advantages(before, after)}
+            for item, before, after in zip(interactions, base, hindsight)]

@@ -77,6 +77,9 @@ See the [pilot instructions](docs/COMBINED_PILOT.md) for a complete scoring comm
 Observer outputs contain only UIG, without automatic labels or auxiliary
 diagnostics. The initial user turn has an empty UIG. Figures (`axes.png` and
 `three_axes.png`) are plain numeric scatter plots without category thresholds.
+Hindsight retains signed `mean_A` and absolute `mean_abs_A` (the shared table
+uses their `_bits` conversions). Null controls and auxiliary hindsight metrics
+have been removed; the template and the two retained formulas are unchanged.
 Selected-dialogue JSONL still contains text and must stay local. Exact dialogue selection is reproducible; floating-point results
 can differ across hardware, dtype and library versions.
 

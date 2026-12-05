@@ -155,8 +155,8 @@ A_j = log p_theta(y_j | x, hindsight(o), y_<j)
 ```
 
 The model is frozen; no generation, sampling or training occurs in scoring. Values
-are nats, with named _bits aggregates divided by ln(2). log_ratio_sum is NOT a KL
-estimate. Natural logged responses are off-policy and often written by another
+are nats, with named _bits aggregates divided by ln(2). These scores are not KL
+estimates. Natural logged responses are off-policy and often written by another
 model; synthetic controls use hand-written responses. The axis measures how the
 follow-up changes one measuring model's view of a particular previous answer,
 not factual novelty, correctness or provider value.
@@ -178,20 +178,29 @@ Backend logits are restricted to response prediction positions, with float32
 log-softmax and explicit mask-derived position_ids. Standalone batches default to
 4; joint scoring uses 1. Preflight compares batched and individual scores at
 rtol=atol=1e-4 and records success/failure plus max difference in the manifest.
-Null controls deterministically prefer a different conversation; standalone can
-fall back to another interaction, never itself. Joint scoring leaves null fields
-empty with fewer than two judged conversations. K, template and defaults are
-unchanged. Specificity near zero or negative is a legitimate reported outcome.
+The metric API returns only mean_A and mean_abs_A, plus their _bits conversions:
 
-Standalone outputs include log_ratio_sum, mean_A, mean_abs_A, sum_pos, sum_neg,
-frac_abs_gt_tau (tau=.1 nats), max_abs_A, base_nll_mean, truncation counts/flags,
-mean_A_null, mean_abs_A_null, frac_abs_gt_tau_null and specificity when requested.
-The summarizer retains paired differences, prompt/response truncation shares,
-non-truncated specificity, NumPy Spearman length/NLL correlations, and 2000-repetition
-conversation-cluster bootstrap intervals (seed 42, unreliable below 30 clusters).
+```text
+mean_A     = mean_j(A_j)
+mean_abs_A = mean_j(abs(A_j))
+```
+
+Signed mean_A preserves direction; mean_abs_A retains the magnitude of opposing
+token effects. Both average over all retained response tokens, including EOS when
+it is retained. The formulas, template and tokenization defaults are unchanged.
+score_interactions() returns a list of interaction keys and these four values;
+it no longer returns per-token arrays or auxiliary diagnostics. Tokenization
+counters remain internal to preparation while the length-policy refactor is pending.
+
+Null follow-ups, specificity, sum/threshold/NLL aggregates, the tau parameter and
+--dump-advantages have been removed from API, CLI and outputs. There are only two
+passes per interaction: base and actual follow-up. The common summarize command
+reports means/medians of the retained axis scores and preflight status. The
+separate hindsight report, bootstrap and length/NLL diagnostics are removed.
 
 Reference: Kleine Buening et al., arXiv:2603.12273. We measure rather than train,
-use a 512-token response cap, and use other real follow-ups as null controls.
+and use a 512-token response cap. The earlier unrelated-follow-up null control
+is no longer part of the tool.
 The authors' visualization script uses a different, more directive user-block
 prompt; our neutral assistant-message variant matches their Qwen3-4B offline
 collator. Numerical agreement and validity of our aggregate metrics need separate
@@ -261,11 +270,10 @@ without --download that command only checks cache. Scoring never downloads model
 
 All scoring commands write numeric-only turns.csv with conversation_id, source,
 language, msg_index, user_turn_no, config and axis columns. Common columns include
-sem_bits, UIG_bits, hs_mean_A_bits,
-hs_mean_abs_A_bits, hs_mean_abs_A_null_bits, hs_specificity_bits, hs_n_tokens and
-hs_truncated; unavailable axes/turns have empty fields. Gaussian diagnostics
-currently retain their original names/definitions; their cleanup and the hindsight
-output cleanup are subsequent refactor steps. Keys include config for
+sem_bits, UIG_bits, hs_mean_A_bits and hs_mean_abs_A_bits; unavailable axes/turns
+have empty fields. Hindsight has no auxiliary score columns. Gaussian diagnostics
+currently retain their original names/definitions; their cleanup is a subsequent
+refactor step. Keys include config for
 the Gaussian-only comparison grid. Gaussian canonical gains use unrounded values.
 
 Gaussian wildchat_scores.csv/wildchat_turns.csv, combined_turns.csv,

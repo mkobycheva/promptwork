@@ -10,7 +10,7 @@ import sys
 
 import numpy as np
 import pytest
-from promptwork.hindsight import extract_interactions, null_partners, summarize_advantages
+from promptwork.hindsight import extract_interactions, summarize_advantages
 from promptwork.hindsight.scorer import (FakeBackend, FakeTokenizer, HINDSIGHT_TEMPLATE,
     prepare, prompt_ids, response_ids, batched_logprobs, preflight, score_interactions)
 from promptwork.hindsight import cli
@@ -77,23 +77,23 @@ def test_identity_without_hindsight_block():
     b = backend.token_logprobs(p.copy(), r.copy())
     assert np.array_equal(b - a, np.zeros(len(r)))
     metrics = summarize_advantages(a, b)
-    assert metrics['log_ratio_sum'] == metrics['mean_A'] == metrics['mean_abs_A'] == 0
+    assert metrics['mean_A'] == metrics['mean_abs_A'] == 0
 
 
-def test_fake_position_sign_and_all_aggregates():
+def test_fake_position_sign_and_two_means():
     pair = extract_interactions([conversation()])[:1]
-    rows, advantages, _ = score_interactions(pair, FakeBackend(), tau=.1)
-    assert np.array_equal(advantages[0], [0, 1, 0, 0])  # Includes EOS; no ignored initial tokens.
-    row = rows[0]
-    assert row['n_tokens'] == 4 and row['log_ratio_sum'] == 1
+    backend = FakeBackend()
+    prepared = prepare(pair[0], backend.tokenizer)
+    base = backend.token_logprobs(prepared.base_prompt, prepared.response)
+    hind = backend.token_logprobs(prepared.hindsight_prompt, prepared.response)
+    assert np.array_equal(hind - base, [0,1,0,0])  # EOS included.
+    row = score_interactions(pair, backend)[0]
     assert row['mean_A'] == row['mean_abs_A'] == .25
-    assert row['sum_pos'] == 1 and row['sum_neg'] == 0
-    assert row['frac_abs_gt_tau'] == .25 and row['max_abs_A'] == 1
-    assert row['base_nll_mean'] == 2
-    for key in ('log_ratio_sum', 'mean_A', 'mean_abs_A'):
+    for key in ('mean_A', 'mean_abs_A'):
         assert row[key + '_bits'] == pytest.approx(row[key] / math.log(2))
-    other = summarize_advantages([-2, -2, -2], [-3, -1, -2], tau=1)
-    assert other['sum_neg'] == -1 and other['sum_pos'] == 1 and other['frac_abs_gt_tau'] == 0
+    assert set(row) == {'id','source','language','msg_index','user_turn_no', *cli.METRICS}
+    other = summarize_advantages([-2,-2,-2], [-3,-1,-2])
+    assert other['mean_A'] == 0 and other['mean_abs_A'] == pytest.approx(2/3)
 
 
 def test_response_alignment_eos_and_counters():
@@ -105,11 +105,8 @@ def test_response_alignment_eos_and_counters():
     no_eos = prepare(pair, backend.tokenizer, append_eos=False)
     assert no_eos.response == full.response[:-1]
     short = prepare(pair, backend.tokenizer, 12, 2)
-    rows, _, _ = score_interactions([pair], backend, max_prompt_tokens=12, max_response_tokens=2)
     assert short.base_removed > 0 and short.hindsight_removed > short.base_removed
-    assert rows[0]['response_truncated'] and rows[0]['prompt_truncated']
-    assert rows[0]['n_truncated'] == short.base_removed + short.hindsight_removed + short.response_removed
-    assert short.response_removed == 2 and rows[0]['n_tokens'] == 2
+    assert short.response_removed == 2 and len(short.response) == 2
 
 
 def test_nondeterministic_response_ids_are_rejected():
@@ -142,37 +139,15 @@ def test_chat_template_fallback_and_flags():
 def test_batch_equals_single_sort_restores_order():
     backend = FakeBackend()
     interactions = extract_interactions([conversation('a'), conversation('b', ['u0'*20, 'Z', 'o0', 'a1'])])
-    rows, arrays, _ = score_interactions(interactions, backend, batch_size=4, null_control=True)
-    single, single_arrays, _ = score_interactions(interactions, backend, batch_size=1, null_control=True)
+    rows = score_interactions(interactions, backend, batch_size=4)
+    single = score_interactions(interactions, backend, batch_size=1)
     assert rows == single
-    assert all(np.array_equal(a, b) for a, b in zip(arrays, single_arrays))
     assert preflight(backend)['max_abs_difference'] == 0
     class SingleOnly:
         token_logprobs = backend.token_logprobs
     assert all(np.array_equal(a, b) for a,b in zip(
         batched_logprobs(backend, [[3,4,5],[3]], [[7],[7,8]], 2),
         batched_logprobs(SingleOnly(), [[3,4,5],[3]], [[7],[7,8]], 2)))
-
-
-def test_null_pairing_priority_determinism_and_unavailable():
-    pairs = extract_interactions([conversation('a'), conversation('b'), conversation('c')])
-    chosen = null_partners(pairs, 42)
-    assert chosen == null_partners(pairs, 42)
-    assert all(j != i and pairs[i].id != pairs[j].id for i, j in enumerate(chosen))
-    same_conv = pairs[:2]
-    assert null_partners(same_conv) == [1, 0]
-    assert null_partners(pairs[:1]) == [None]
-    rows, _, stats = score_interactions(pairs[:1], FakeBackend(), null_control=True)
-    assert rows[0]['mean_abs_A_null'] is None and rows[0]['specificity'] is None
-    assert stats['null_unavailable'] == 1
-
-
-def test_null_specificity():
-    pairs = extract_interactions([conversation('a', ['u0','AZB','signal','a1']),
-                                  conversation('b', ['u1','AZB','other','a2'])])
-    rows, _, _ = score_interactions(pairs, FakeBackend(), null_control=True)
-    assert rows[0]['mean_abs_A_null'] == 0 and rows[0]['specificity'] == .25
-    assert rows[1]['mean_abs_A'] == 0 and rows[1]['specificity'] == -.25
 
 
 def input_file(path):
@@ -189,15 +164,15 @@ def test_cli_artifacts_sampler_force_no_text(monkeypatch, tmp_path):
     out = tmp_path/'run'
     args = ['--input',str(source),'--model',str(model),'--languages','English',
             '--n-per-language','5','--seed','42','--run-dir',str(out),
-            '--null-control','--dump-advantages','--preflight']
+            '--preflight']
     assert cli.main(args) == 0
     with (out/'hindsight_interactions.csv').open() as f:
         reader = csv.DictReader(f);rows=list(reader)
-        assert reader.fieldnames == cli.FIELDS + cli.NULL_FIELDS
+        assert reader.fieldnames == cli.FIELDS
     assert len(rows) == 10 and all(int(r['msg_index']) in (2,4) for r in rows)
     assert not any(k in rows[0] for k in ('response','followup','history','token','token_ids'))
     manifest = json.loads((out/'run_manifest.json').read_text())
-    for key in ('model_path','model_snapshot','hindsight_template','k_messages','tau','seed',
+    for key in ('model_path','model_snapshot','hindsight_template','k_messages','seed',
                 'versions','git_commit','wall_seconds','max_prompt_tokens','max_response_tokens',
                 'append_eos','input_sha256','selection','status','preflight'):
         assert key in manifest
@@ -206,9 +181,7 @@ def test_cli_artifacts_sampler_force_no_text(monkeypatch, tmp_path):
     chosen, _ = select_dialogues(source,'English',5,5,42,4,20)
     expected = ''.join(f'{r["id"]}\t{r["language"]}\n' for r in chosen)
     assert (out/'selected_hashes.txt').read_text() == expected
-    with np.load(out/'advantages.npz', allow_pickle=False) as dump:
-        assert all(dump[key].dtype.kind in 'fiu' for key in dump.files)
-        assert len(dump['offsets']) == len(rows)+1
+    assert not (out/'advantages.npz').exists()
     with pytest.raises(FileExistsError):
         cli.main(args)
     (out/'unrelated.txt').write_text('synthetic')
@@ -223,10 +196,10 @@ def test_no_torch_import_on_package_import():
     assert result.returncode == 0
 
 
-@pytest.mark.parametrize('base,other,tau', [([],[],.1), ([-2],[-2,-1],.1), ([-2],[float('nan')],.1), ([-2],[-1],-.1)])
-def test_invalid_metric_inputs(base, other, tau):
+@pytest.mark.parametrize('base,other', [([],[]), ([-2],[-2,-1]), ([-2],[float('nan')]), ([float('inf')],[-1])])
+def test_invalid_metric_inputs(base, other):
     with pytest.raises(ValueError):
-        summarize_advantages(base, other, tau)
+        summarize_advantages(base, other)
 
 
 def test_cached_tokenizer_response_alignment():
@@ -248,81 +221,6 @@ def load_summarizer():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def test_null_metrics_reuse_same_passes():
-    class Counted(FakeBackend):
-        calls = 0
-        def token_logprobs(self, prompt_ids, response_ids):
-            self.calls += 1
-            return super().token_logprobs(prompt_ids, response_ids)
-    pairs = extract_interactions([conversation('a', ['u0','AZB','signal','a1']),
-                                  conversation('b', ['u1','AZB','other','a2'])])
-    backend = Counted()
-    rows, _, _ = score_interactions(pairs, backend, null_control=True)
-    assert backend.calls == 6  # Two base, two actual hindsight, two null; no added passes.
-    assert rows[0]['mean_A_null'] == 0 and rows[0]['frac_abs_gt_tau_null'] == 0
-    assert rows[1]['mean_A_null'] == .25 and rows[1]['frac_abs_gt_tau_null'] == .25
-    computed = load_summarizer().paired_differences(rows)
-    assert computed['mean_A - mean_A_null'] == [.25, -.25]
-    assert computed['frac_abs_gt_tau - frac_abs_gt_tau_null'] == [.25, -.25]
-    assert computed['specificity'] == [.25, -.25]
-    one, _, _ = score_interactions(pairs[:1], FakeBackend(), null_control=True)
-    assert all(one[0][key] is None for key in cli.NULL_FIELDS)
-
-
-def test_truncation_splits_preserve_missing_nulls():
-    module = load_summarizer()
-    rows = [{'specificity': s, 'prompt_truncated': p, 'response_truncated': r}
-            for s,p,r in [(.25,False,False),(-.25,'False','False'),(2,True,False),(3,False,True)]]
-    result = module.truncation_stats(rows)
-    assert result['prompt_share'] == result['response_share'] == .25
-    assert result['any_share'] == .5 and result['n_non_truncated'] == 2
-    assert result['specificity'] == {'n':2,'mean':0,'median':0,'share_positive':.5}
-    assert module.specificity_stats(rows)['mean'] == 1.25
-    assert module.truncation_stats(rows[2:])['specificity']['n'] == 0
-    assert module.truncation_stats([])['prompt_share'] is None
-    missing = [{**rows[0], 'specificity':None}]
-    assert module.truncation_stats(missing)['specificity']['mean'] is None
-
-
-def test_cluster_bootstrap_conversation_weights_and_determinism():
-    module = load_summarizer()
-    values, ids = [0.,0.,0.,4.], ['a','a','a','b']
-    first = module.cluster_bootstrap(values, ids, seed=42)
-    assert first == module.cluster_bootstrap(values, ids, seed=42)
-    assert first['estimate'] == 1  # Interaction mean, not mean of cluster means (=2).
-    assert first['lower'] <= 1 <= first['upper']
-    assert first['n_conversations'] == 2 and first['unreliable']
-    share = module.cluster_bootstrap(values, ids, positive_share=True)
-    assert share['estimate'] == .25
-    constant = module.cluster_bootstrap([2.5]*40, [str(i) for i in range(40)])
-    assert constant['estimate'] == constant['lower'] == constant['upper'] == 2.5
-    assert not constant['unreliable']
-    assert module.cluster_bootstrap([],[])['n_conversations'] == 0
-    with pytest.raises(ValueError):
-        module.cluster_bootstrap([float('nan')],['a'])
-
-
-@pytest.mark.parametrize('x,y,expected', [([1,2,3,4],[4,1,3,2],-.4),
-                                         ([1,1,2],[1,2,3],math.sqrt(3)/2)])
-def test_numpy_spearman_hand_computed(x,y,expected):
-    module = load_summarizer()
-    assert module.spearman(x,y) == pytest.approx(expected)
-    assert module.spearman([1,1],[1,2]) is None
-    assert module.spearman([1],[2]) is None
-    assert module.spearman([],[]) is None
-    with pytest.raises(ValueError):
-        module.spearman([1],[1,2])
-
-
-def test_length_correlations_use_matching_available_rows():
-    rows=[{'specificity':s,'n_tokens':n,'base_nll_mean':b} for s,n,b in
-          [(1,10,4),(2,20,3),(3,30,2),(None,40,1)]]
-    result=load_summarizer().length_correlations(rows)
-    assert result['n_tokens']['rho'] == pytest.approx(1)
-    assert result['base_nll_mean']['rho'] == pytest.approx(-1)
-    assert result['n_tokens']['n'] == result['base_nll_mean']['n'] == 3
 
 
 @pytest.mark.parametrize('raises', [False,True])
@@ -351,36 +249,26 @@ def test_fake_csv_manifest_and_full_summary_integration(monkeypatch,tmp_path):
     source=input_file(tmp_path/'input.jsonl');model=tmp_path/'model';model.mkdir()
     out=tmp_path/'main_wildchat'
     cli.main(['--input',str(source),'--model',str(model),'--run-dir',str(out),
-              '--languages','English','--n-per-language','5','--seed','42',
-              '--null-control','--preflight'])
+              '--languages','English','--n-per-language','5','--seed','42','--preflight'])
     manifest=json.loads((out/'run_manifest.json').read_text())
-    with (out/'hindsight_interactions.csv').open() as f:
-        reader=csv.DictReader(f);rows=list(reader);fields=reader.fieldnames
-    assert manifest['csv_schema']['version']==2
-    assert manifest['csv_schema']['columns']==fields
-    assert set(manifest['csv_schema']['null_definitions'])==set(cli.NULL_FIELDS)
-    assert manifest['preflight']['passed'] is True and manifest['preflight']['max_abs_difference']==0
+    with (out/'hindsight_interactions.csv').open() as stream:
+        reader=csv.DictReader(stream);rows=list(reader);fields=reader.fieldnames
+    assert manifest['csv_schema']=={'version':3,'columns':fields}
+    assert manifest['preflight']['passed'] and manifest['preflight']['max_abs_difference']==0
     chosen,_=select_dialogues(source,'English',5,5,42,4,20)
-    interactions=extract_interactions(list(chosen));partners=null_partners(interactions,42)
+    interactions=extract_interactions(list(chosen))
     backend=FakeBackend()
-    for row,item,partner in zip(rows,interactions,partners):
+    for row,item in zip(rows,interactions):
         prepared=prepare(item,backend.tokenizer)
         base=backend.token_logprobs(prepared.base_prompt,prepared.response)
-        prompt,_=prompt_ids(backend.tokenizer,item.history,interactions[partner].followup)
-        a_null=backend.token_logprobs(prompt,prepared.response)-base
-        assert float(row['mean_A_null'])==pytest.approx(a_null.mean())
-        assert float(row['mean_abs_A_null'])==pytest.approx(np.abs(a_null).mean())
-        assert float(row['frac_abs_gt_tau_null'])==pytest.approx((np.abs(a_null)>.1).mean())
+        hind=backend.token_logprobs(prepared.hindsight_prompt,prepared.response)
+        assert float(row['mean_A'])==pytest.approx((hind-base).mean())
+        assert float(row['mean_abs_A'])==pytest.approx(np.abs(hind-base).mean())
     load_summarizer().summarize(tmp_path)
     text=(tmp_path/'SUMMARY.md').read_text()
-    for phrase in ['Preflight: PASSED','max abs difference','Paired difference','Mean | Median',
-                   '2000 repetitions','seed=42','UNRELIABLE (<30 conversations)',
-                   'Prompt-truncated share','response-truncated share','Non-truncated specificity',
-                   'Spearman(specificity, n_tokens)','Spearman(specificity, base_nll_mean)']:
-        assert phrase in text
-    assert 'AZB' not in text and 'signal' not in text and 'c00' not in text
-    result=summarize_advantages([-2,-2],[-1,-2],tau=1,null=[-1,-2])
-    assert result['mean_A_null']==.5 and result['frac_abs_gt_tau_null']==0
+    assert 'Preflight: PASSED' in text and 'max abs difference' in text
+    assert 'Mean | Median' in text and 'hs_mean_A_bits' in text and 'hs_mean_abs_A_bits' in text
+    assert all(word not in text for word in ('specificity','bootstrap','AZB','signal','c00'))
 
 
 def test_summary_displays_failed_preflight(tmp_path):
@@ -422,3 +310,39 @@ def test_unified_cli_rejects_failed_smoke_preflight(monkeypatch,tmp_path):
     assert manifest['status']=='failed' and manifest['preflight']['passed'] is False
     assert manifest['preflight']['max_abs_difference']==.5
     assert not (out/'hindsight_interactions.csv').exists()
+
+
+def test_only_actual_followup_passes_are_scored_and_output_is_deterministic():
+    class Counted(FakeBackend):
+        calls = 0
+        def token_logprobs(self, prompt_ids, response_ids):
+            self.calls += 1
+            return super().token_logprobs(prompt_ids, response_ids)
+    pairs = extract_interactions([conversation()])
+    backend = Counted()
+    rows = score_interactions(pairs, backend)
+    assert backend.calls == 2 * len(pairs)
+    assert rows == score_interactions(pairs, backend)
+    assert score_interactions([], backend) == []
+    import promptwork.hindsight as hs
+    assert not hasattr(hs, 'null_partners')
+    with pytest.raises(TypeError):
+        score_interactions(pairs, backend, null_control=True)
+
+
+@pytest.mark.parametrize('flag',['--null-control','--dump-advantages','--tau'])
+def test_removed_flags_are_rejected_without_creating_run_directory(tmp_path,flag):
+    out = tmp_path/'run'
+    with pytest.raises(SystemExit):
+        cli.main(['--toy','--run-dir',str(out),flag])
+    assert not out.exists()
+
+
+@pytest.mark.parametrize('x,y,expected', [([1,2,3,4],[4,1,3,2],-.4),
+                                         ([1,1,2],[1,2,3],math.sqrt(3)/2)])
+def test_shared_numpy_spearman_hand_computed(x,y,expected):
+    correlation = load_summarizer().rank_correlation
+    assert correlation(x,y) == pytest.approx(expected)
+    assert correlation([1,1],[1,2]) is None
+    assert correlation([1],[2]) is None
+    assert correlation([],[]) is None

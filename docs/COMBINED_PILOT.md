@@ -52,7 +52,9 @@ screened_turns.csv, selected_hashes.txt, run_manifest.json, run.log, axes.png,
 and with hindsight three_axes.png. Scatter plots have no automatic categories or
 thresholds. selected_dialogues.jsonl retains private text; do not display or
 publish it. The pipeline no longer exports review.jsonl, observer labels or
-auxiliary observer diagnostics. Special EOS is allowed in model metadata; no
+auxiliary observer diagnostics. Hindsight adds only hs_mean_A_bits and
+hs_mean_abs_A_bits; null-control, token-count and truncation columns are removed.
+The two scores retain their previous formulas and tokenization defaults. Special EOS is allowed in model metadata; no
 decoded dataset tokens are exported.
 
 ```sh

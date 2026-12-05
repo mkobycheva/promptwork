@@ -68,8 +68,8 @@ def test_observer_hindsight_does_not_require_an_embedding_model(monkeypatch,tmp_
     monkeypatch.setattr(pipeline,'real_models',lambda args:(None,KeywordObserver(),
         {'embedder':None,'observer':{'device':'cpu','snapshot_path':'/synthetic/local'},'cuda_device':None}))
     original=pipeline.hindsight_for_judged
-    monkeypatch.setattr(pipeline,'hindsight_for_judged',lambda convs,obs,real,seed:
-                        original(convs,obs,False,seed))
+    monkeypatch.setattr(pipeline,'hindsight_for_judged',lambda convs,obs,real:
+                        original(convs,obs,False))
     out=tmp_path/'run'
     main(['score','--axes','observer,hindsight','--real','--no-text','--run-dir',str(out)])
     manifest=json.loads((out/'run_manifest.json').read_text())

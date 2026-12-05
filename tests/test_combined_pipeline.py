@@ -250,7 +250,7 @@ def test_qwen25_thinking_keyword_preserves_prompt_ids():
     assert observer._prompt_ids(messages)==old_ids
 
 
-def test_hindsight_reuses_loaded_objects_and_single_conversation_nulls(monkeypatch):
+def test_hindsight_reuses_loaded_objects_and_returns_only_two_metrics(monkeypatch):
     from promptwork.hindsight.scorer import HFBackend
     import types
     model=types.SimpleNamespace(parameters=lambda:iter([types.SimpleNamespace(device='cpu')]))
@@ -259,9 +259,9 @@ def test_hindsight_reuses_loaded_objects_and_single_conversation_nulls(monkeypat
     assert backend.model is model and backend.tokenizer is tokenizer
     c={'id':'synthetic','language':'English','messages':[{'role':r,'content':v}
        for r,v in [('user','u0'),('assistant','AZB'),('user','signal'),('assistant','a1')]]}
-    values,info=support.hindsight_for_judged([c],None,False,42)
-    assert list(values)==[('synthetic',2)] and values['synthetic',2][2:4]==[None,None]
-    assert info['batch_size']==1 and info['null_control'] is False
+    values,info=support.hindsight_for_judged([c],None,False)
+    assert list(values)==[('synthetic',2)] and len(values['synthetic',2])==2
+    assert info['batch_size']==1 and 'null_control' not in info
 
 
 def test_hindsight_figure_and_columns(monkeypatch,tmp_path):
@@ -298,9 +298,10 @@ def test_judged_only_hindsight_alignment_and_privacy(monkeypatch,tmp_path,capsys
     df=pd.read_csv(out/'combined_turns.csv')
     manifest=json.loads((out/'run_manifest.json').read_text())
     assert set(df['conversation'])==set(judged) and len(judged)==2
-    assert len(df)==4 and df.loc[df['turn']==1,'hs_n_tokens'].isna().all()
+    assert len(df)==4 and df.loc[df['turn']==1,support.HS_COLUMNS].isna().all().all()
     later=df[df['turn']==2]
-    assert (later['hs_n_tokens']==512).all() and later['hs_truncated'].all()
+    assert later[support.HS_COLUMNS].notna().all().all()
+    assert not {'hs_n_tokens','hs_truncated','hs_mean_abs_A_null_bits','hs_specificity_bits'}.intersection(df.columns)
     assert manifest['hindsight']['summary']['turns_with_hindsight']==2
     assert manifest['hindsight']['summary']['turns_without_hindsight']==2
     output=capsys.readouterr().out
@@ -321,7 +322,7 @@ def test_hindsight_nonfinite_guard_names_conversation(monkeypatch):
     c={'id':'synthetic-id','language':'English','messages':[{'role':r,'content':v}
        for r,v in [('user','u0'),('assistant','a0'),('user','u1')]]}
     with pytest.raises(ValueError,match='synthetic-id'):
-        support.hindsight_for_judged([c],None,False,42)
+        support.hindsight_for_judged([c],None,False)
 
 
 def test_numeric_panel_has_no_labels_or_nonzero_thresholds():

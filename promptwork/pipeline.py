@@ -211,7 +211,7 @@ def run_experiment(args, out_dir, manifest):
         write_json(out_dir / "run_manifest.json", manifest)
     df = pd.concat(rows, ignore_index=True)
     if args.hindsight:
-        values, hs_info = hindsight_for_judged(chosen, observer, args.real, args.seed)
+        values, hs_info = hindsight_for_judged(chosen, observer, args.real)
         for j, name in enumerate(HS_COLUMNS):
             df[name] = [values.get((str(row.conversation),int(row.turn)),[None]*len(HS_COLUMNS))[j]
                         for row in df.itertuples()]
@@ -328,27 +328,20 @@ def real_models(args):
     }
 
 
-def hindsight_for_judged(conversations, observer, real, seed):
+def hindsight_for_judged(conversations, observer, real):
     from promptwork.hindsight import extract_interactions, score_interactions, FakeBackend, HFBackend
     from promptwork.hindsight.scorer import HINDSIGHT_TEMPLATE
     histories = [{'id':c['id'],'source':c.get('source','fixture'),
                   'language':c['language'],'turns':c['messages']} for c in conversations]
     interactions = extract_interactions(histories, k_messages=5)
     backend = HFBackend.from_loaded_model(observer.model, observer.tok) if real else FakeBackend()
-    scored, _, diagnostics = score_interactions(interactions, backend, batch_size=1,
-                                               null_control=len(conversations)>=2, seed=seed)
-    values = {}
-    for row in scored:
-        null = row.get('mean_abs_A_null')
-        specific = row.get('specificity')
-        values[row['id'],row['user_turn_no']] = [row['mean_A_bits'],row['mean_abs_A_bits'],
-            null/np.log(2) if null is not None else None,
-            specific/np.log(2) if specific is not None else None, row['n_tokens'],
-            row['prompt_truncated'] or row['response_truncated']]
+    scored = score_interactions(interactions, backend, batch_size=1)
+    values = {(row['id'], row['user_turn_no']): [row['mean_A_bits'], row['mean_abs_A_bits']]
+              for row in scored}
     return values, {'k_messages':5,'append_eos':True,'max_response_tokens':512,
-                    'max_prompt_tokens':2048,'batch_size':1,'seed':seed,
-                    'null_control':len(conversations)>=2,'hindsight_template':HINDSIGHT_TEMPLATE,
-                    'eos_token':backend.tokenizer.eos_token,**diagnostics}
+                    'max_prompt_tokens':2048,'batch_size':1,
+                    'hindsight_template':HINDSIGHT_TEMPLATE,
+                    'eos_token':backend.tokenizer.eos_token}
 
 
 
@@ -399,18 +392,13 @@ def score_without_observer(args, out_dir, manifest):
                 'config':'default','sem_bits':turn.ig*NATS_TO_BITS})
     # Both axes score the selected set; no separate candidate-based screening.
     interactions = extract_interactions(conversations,5)
-    rows,_,diagnostics = score_interactions(interactions,backend,batch_size=1,
-                                           null_control=len(conversations)>=2,seed=args.seed)
+    rows = score_interactions(interactions,backend,batch_size=1)
     lookup={(r['id'],r['user_turn_no']):r for r in rows}
     for row in canonical:
         hs=lookup.get((row['conversation_id'],row['user_turn_no']))
         if hs:
-            row.update(hs_mean_A_bits=hs['mean_A_bits'],hs_mean_abs_A_bits=hs['mean_abs_A_bits'],
-                hs_mean_abs_A_null_bits=hs['mean_abs_A_null']*NATS_TO_BITS if hs.get('mean_abs_A_null') is not None else None,
-                hs_specificity_bits=hs['specificity']*NATS_TO_BITS if hs.get('specificity') is not None else None,
-                hs_n_tokens=hs['n_tokens'],hs_truncated=hs['prompt_truncated'] or hs['response_truncated'])
+            row.update(hs_mean_A_bits=hs['mean_A_bits'],hs_mean_abs_A_bits=hs['mean_abs_A_bits'])
     write_turns(out_dir,canonical)
-    manifest['hindsight'] = diagnostics
     manifest['embedding_norms'] = embedder.stats()
     print(f'Scored {len(conversations)} conversations; {len(canonical)} user turns; {len(rows)} hindsight interactions.')
 
