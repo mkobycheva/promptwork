@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>PROMPTWORK · Відбір діалогів</title>
+<style>
+:root { color-scheme: light; --ink:#21352f; --muted:#63746d; --line:#d9e1dc; --paper:#fff; --green:#176b50; }
+* { box-sizing:border-box; }
+body { margin:0; background:#f3f5f1; color:var(--ink); font:15px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+header,main { max-width:1000px; margin:auto; padding:24px; }
+header { padding-bottom:12px; }
+h1 { font-size:27px; letter-spacing:-.7px; margin:0 0 4px; }
+h2 { font-size:17px; margin:0 0 8px; }
+p { margin:5px 0; }
+.subtle,small { color:var(--muted); }
+.card { background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:20px; margin-bottom:16px; }
+.row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.spread { justify-content:space-between; }
+button,.file-button,select,input,textarea { font:inherit; }
+button,.file-button { background:white; color:var(--ink); border:1px solid #b8c7bd; padding:9px 14px; border-radius:8px; cursor:pointer; display:inline-block; }
+button:hover,.file-button:hover { background:#edf3ed; }
+button:focus-visible,.file-button:focus-within,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:3px solid #87b9a7; outline-offset:2px; }
+button:disabled { opacity:.45; cursor:default; }
+.primary { background:var(--green); color:white; border-color:var(--green); }
+.primary:hover { background:#10563e; }
+.reject { border-color:#cc9994; color:#943b33; }
+.later { border-color:#c5ab74; color:#806021; }
+.file-button input { position:absolute; width:1px; height:1px; overflow:hidden; opacity:0; }
+select,input[type=number] { border:1px solid #b8c7bd; border-radius:6px; padding:6px; background:white; color:var(--ink); }
+input[type=number] { width:82px; }
+textarea { width:100%; min-height:90px; resize:vertical; border:1px solid #b8c7bd; border-radius:8px; padding:10px; margin:8px 0; }
+#status { min-height:24px; padding-top:10px; overflow-wrap:anywhere; }
+.error { color:#a0352a; }
+#counts { font-weight:600; }
+#identity { overflow-wrap:anywhere; font-size:13px; }
+.badge { display:inline-block; padding:3px 9px; border-radius:20px; background:#eaf2ed; font-size:13px; }
+.message { border:1px solid var(--line); border-radius:12px; background:white; padding:17px 20px; margin:12px 0; }
+.message.user { background:#edf5ef; border-left:4px solid #4c8c69; }
+.message.assistant { margin-left:30px; border-left:4px solid #b0bab4; }
+.message-label { font-size:12px; font-weight:650; color:var(--muted); margin-bottom:8px; }
+.message-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+#chat { padding:0 0 6px; }
+#decision-bar { position:sticky; bottom:0; box-shadow:0 -4px 18px #21352f0a; z-index:1; }
+.hidden { display:none; }
+footer { text-align:center; color:var(--muted); padding:0 20px 24px; font-size:12px; }
+@media(max-width:620px) { header,main { padding:15px; } .card { padding:15px; } .message.assistant { margin-left:12px; } h1 { font-size:23px; } }
+</style>
+</head>
+<body>
+<header><h1>PROMPTWORK <span class="subtle">/ Відбір діалогів</span></h1>
+<p class="subtle">Локальний JSONL → читання → твої рішення. Без моделей, сервера та мережевих запитів.</p></header>
+<main>
+<section class="card" aria-label="Файли та збереження">
+<div class="row">
+<label class="file-button">Обрати JSONL<input id="dataset-file" type="file" accept=".jsonl,application/jsonl,application/x-ndjson"></label>
+<button id="restore">Відновити рішення</button>
+<input id="decisions-file" class="hidden" type="file" accept=".json,application/json">
+<button id="export" disabled>Експортувати рішення</button>
+<button id="hashes" disabled>Hashes включених</button>
+</div>
+<p id="status" role="status" aria-live="polite">Обери підготовлений файл із полями conversation_hash, language, turns.</p>
+<p id="storage-status" class="subtle">Тексти не записуються в браузерне сховище. JSON із рішеннями — твоя переносна резервна копія.</p>
+</section>
+<section id="workspace" class="hidden">
+<section class="card">
+<div class="row spread"><span id="counts"></span><span id="decision" class="badge"></span></div>
+<p id="identity" class="subtle"></p>
+<div class="row" style="margin-top:12px">
+<button id="prev">← Назад</button><button id="next">Далі →</button>
+<button id="pending">Наступний нерозглянутий</button>
+<label>Діалог <input id="position" type="number" min="1" value="1" aria-label="Номер діалогу"></label><span id="total"></span>
+</div>
+<div class="row" style="margin-top:10px">
+<label>Порядок <select id="order"><option value="random">Випадковий</option><option value="file">Як у файлі</option></select></label>
+<label>Seed <input id="seed" type="number" value="42" step="1" aria-label="Seed порядку"></label>
+<small>Однакові файл і seed дають однаковий порядок; це не алгоритм Python-відбору pipeline.</small>
+</div>
+</section>
+<section id="chat" aria-label="Повний діалог"></section>
+<section id="decision-bar" class="card">
+<label for="notes"><strong>Нотатки</strong> <span class="subtle">— причина рішення або що переглянути</span></label>
+<textarea id="notes" placeholder="Необов’язково"></textarea>
+<div class="row">
+<button id="include" class="primary">Включити ✓</button>
+<button id="exclude" class="reject">Виключити</button>
+<button id="later" class="later">Пізніше</button>
+<button id="clear">Зняти рішення</button>
+</div>
+<small>Рішення автоматично переходить до наступного діалогу. Наприкінці сесії експортуй JSON.</small>
+</section>
+</section>
+<section id="welcome" class="card"><h2>Що тут відкривати</h2>
+<p>Наш curated-файл: <code>data/wildfeedback_curated/wildfeedback_curated_33d02fbd.jsonl</code>.</p>
+<p class="subtle">Один рядок — один діалог. Весь текст показується без обрізання; HTML і Markdown у повідомленнях відображаються як звичайний текст.</p>
+<p class="subtle">Початковий файл не змінюється. Експорт містить hashes, позиції, рішення та твої нотатки — без копій реплік. Для іншого дня обери той самий JSONL і віднови рішення з JSON.</p>
+</section>
+</main>
+<footer>Працює як окремий файл у браузері. Нічого не встановлює і не надсилає.</footer>
+<script>
+'use strict';
+const CHUNK_BYTES = 1024 * 1024;
+const STATUSES = ['include', 'exclude', 'later', 'pending'];
+const LABELS = {include:'Включено', exclude:'Виключено', later:'На пізніше', pending:'Без рішення'};
+const CRC_TABLE = Uint32Array.from({length:256}, (_, n) => {
+  for (let j=0; j<8; j++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+
+// Index byte offsets, not decoded texts. Only one chunk and one dialogue are held.
+async function indexFile(file, progress = () => {}, chunkSize = CHUNK_BYTES) {
+  const lines = [];
+  let start=0, line=1, nonblank=false, crc=0xffffffff;
+  for (let offset=0; offset<file.size; offset+=chunkSize) {
+    const bytes = new Uint8Array(await file.slice(offset, offset+chunkSize).arrayBuffer());
+    for (let i=0; i<bytes.length; i++) {
+      const b = bytes[i];
+      crc = CRC_TABLE[(crc ^ b) & 255] ^ (crc >>> 8);
+      if (b===10) {
+        if (nonblank) lines.push({start, end:offset+i, line});
+        start=offset+i+1; line++; nonblank=false;
+      } else if (b!==9 && b!==13 && b!==32) nonblank=true;
+    }
+    progress(Math.min(file.size, offset+bytes.length));
+  }
+  if (nonblank) lines.push({start,end:file.size,line});
+  return {lines, source:{name:file.name,size:file.size,crc32:((crc^0xffffffff)>>>0).toString(16).padStart(8,'0')}};
+}
+
+async function readDialogue(file, entry) {
+  let raw;
+  try { raw=JSON.parse((await file.slice(entry.start,entry.end).text()).replace(/^\uFEFF/,'')); }
+  catch { throw new Error('Некоректний JSON у рядку '+entry.line+'. Потрібен JSONL, не JSON-масив.'); }
+  const id=raw && (raw.conversation_hash || raw.id);
+  if (!raw || typeof id!=='string' || !id.trim() || /[\t\r\n]/.test(id) ||
+      typeof raw.language!=='string' || !Array.isArray(raw.turns) ||
+      !raw.turns.every(m=>m && ['user','assistant'].includes(m.role) && typeof m.content==='string')) {
+    throw new Error('Непідтримувані поля або ролі у рядку '+entry.line+'.');
+  }
+  const candidates=new Set(raw.turns.filter(m=>m.role==='assistant')
+    .map(m=>Array.from(m.content.trim()).slice(0,300).join('')).filter(Boolean));
+  return {id,language:raw.language,turns:raw.turns,
+    observerEligible:candidates.size>=2 && raw.turns.some(m=>m.role==='user')};
+}
+
+function makeOrder(count, mode, seed) {
+  const order=Array.from({length:count},(_,i)=>i);
+  if (mode==='file') return order;
+  let state=Number(seed)>>>0;
+  const random=()=>{
+    state=(state+0x6d2b79f5)>>>0;
+    let t=Math.imul(state^(state>>>15),1|state);
+    t^=t+Math.imul(t^(t>>>7),61|t);
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+  for (let i=count-1;i>0;i--) {
+    const j=Math.floor(random()*(i+1));
+    [order[i],order[j]]=[order[j],order[i]];
+  }
+  return order;
+}
+
+function validateSession(saved, source, count) {
+  if (!saved || saved.version!==1 || !saved.source || !Array.isArray(saved.records) ||
+      saved.source.size!==source.size || saved.source.crc32!==source.crc32) {
+    throw new Error('Ці рішення належать іншому файлу або мають непідтримуваний формат.');
+  }
+  if (!saved.order || !['random','file'].includes(saved.order.mode) ||
+      !Number.isSafeInteger(saved.order.seed) || !Number.isInteger(saved.position) ||
+      saved.position<0 || saved.position>=count) throw new Error('Некоректний порядок або позиція у файлі рішень.');
+  const ids=new Set(), positions=new Set();
+  for (const r of saved.records) {
+    if (!r || typeof r.id!=='string' || !r.id || /[\t\r\n]/.test(r.id) || ids.has(r.id) ||
+        typeof r.language!=='string' || typeof r.notes!=='string' || !STATUSES.includes(r.decision) ||
+        !Number.isInteger(r.row_index) || r.row_index<0 || r.row_index>=count || positions.has(r.row_index) ||
+        !Number.isInteger(r.line_number) || r.line_number<1 || !Number.isFinite(Date.parse(r.updated_at))) {
+      throw new Error('Некоректні або повторені записи у файлі рішень.');
+    }
+    ids.add(r.id); positions.add(r.row_index);
+  }
+  return saved;
+}
+
+function mergeRecords(current, incoming) {
+  const merged=new Map(current);
+  for (const r of incoming) {
+    const previous=merged.get(r.id);
+    if (!previous || Date.parse(r.updated_at)>Date.parse(previous.updated_at)) merged.set(r.id,r);
+  }
+  return merged;
+}
+
+// Everything below is UI; dataset strings are inserted only via textContent.
+const $=id=>document.getElementById(id);
+let sourceFile=null, entries=[], source=null, order=[], cursor=0, current=null;
+let records=new Map(), mode='random', seed=42, busy=false, renderVersion=0;
+function status(text,error=false) { $('status').textContent=text; $('status').classList.toggle('error',error); }
+function storageKey() { return 'promptwork-review-v1:'+source.size+':'+source.crc32; }
+function session() {
+  return {version:1,source,order:{mode,seed,algorithm:'fisher-yates-mulberry32'},position:cursor,
+    fingerprint_note:'CRC32 detects accidental changes; this is not a cryptographic SHA-256 manifest.',
+    records:Array.from(records.values()).sort((a,b)=>a.row_index-b.row_index)};
+}
+function save() {
+  if (!source || !entries.length) return;
+  try {
+    localStorage.setItem(storageKey(),JSON.stringify(session()));
+    $('storage-status').textContent='Рішення збережено в цьому браузері. Для резервної копії та іншого пристрою експортуй JSON.';
+  } catch {
+    $('storage-status').textContent='Браузерне збереження недоступне або переповнене. Експортуй рішення перед закриттям сторінки.';
+  }
+}
+function setBusy(value) {
+  busy=value;
+  for (const id of ['prev','next','pending','include','exclude','later','clear','position','order','seed','notes']) $(id).disabled=value;
+}
+function counts() {
+  const n={include:0,exclude:0,later:0};
+  for (const r of records.values()) if (r.decision!=='pending') n[r.decision]++;
+  $('counts').textContent=`Позначено ${n.include+n.exclude+n.later} / ${entries.length} · включено ${n.include} · виключено ${n.exclude} · пізніше ${n.later}`;
+}
+function applySaved(saved) {
+  validateSession(saved,source,entries.length);
+  if (saved.records.some(r=>r.line_number!==entries[r.row_index].line)) throw new Error('Номери рядків не збігаються з вихідним файлом.');
+  records=mergeRecords(records,saved.records);
+  mode=saved.order.mode; seed=saved.order.seed; cursor=saved.position;
+  order=makeOrder(entries.length,mode,seed);
+  $('order').value=mode; $('seed').value=seed;
+}
+async function show() {
+  if (!sourceFile || !entries.length) return;
+  const version=++renderVersion;
+  setBusy(true); current=null; $('chat').replaceChildren(); $('notes').value='';
+  $('position').value=cursor+1;
+  try {
+    const rowIndex=order[cursor];
+    const dialogue=await readDialogue(sourceFile,entries[rowIndex]);
+    if (version!==renderVersion) return;
+    current={...dialogue,rowIndex};
+    const saved=records.get(current.id);
+    if (saved && saved.row_index!==rowIndex) throw new Error('Повторений conversation_hash у різних рядках файлу.');
+    $('identity').textContent=`${current.id} · ${current.language} · ${current.turns.length} повідомлень · рядок ${entries[rowIndex].line} · observer: ${current.observerEligible?'придатний за candidates':'потрібно ≥2 різні assistant-відповіді'}`;
+    $('decision').textContent=LABELS[saved?.decision || 'pending'];
+    $('notes').value=saved?.notes || '';
+    let userNo=0;
+    current.turns.forEach((turn,i)=>{
+      if (turn.role==='user') userNo++;
+      const article=document.createElement('article'); article.className='message '+turn.role;
+      const label=document.createElement('div'); label.className='message-label';
+      label.textContent=(turn.role==='user'?'USER':'ASSISTANT')+` · msg_index ${i}`+(turn.role==='user'?` · user_turn_no ${userNo}`:'');
+      const text=document.createElement('div'); text.className='message-text'; text.textContent=turn.content;
+      article.append(label,text); $('chat').append(article);
+    });
+    status(`${source.name} · Діалог ${cursor+1} / ${entries.length}`);
+  } catch (error) { if (version===renderVersion) { current=null;$('identity').textContent='';status(error.message,true); } }
+  finally {
+    if (version===renderVersion) {
+      setBusy(false);
+      for (const id of ['include','exclude','later','clear','notes']) $(id).disabled=!current;
+      $('prev').disabled=cursor===0; $('next').disabled=cursor===order.length-1;
+      counts(); save();
+    }
+  }
+}
+function remember(decision=null) {
+  if (!current || busy) return;
+  const old=records.get(current.id);
+  records.set(current.id,{id:current.id,language:current.language,row_index:current.rowIndex,
+    line_number:entries[current.rowIndex].line,decision:decision || old?.decision || 'pending',
+    notes:$('notes').value,updated_at:new Date(Math.max(Date.now(),old ? Date.parse(old.updated_at)+1 : 0)).toISOString()});
+  $('decision').textContent=LABELS[records.get(current.id).decision]; counts();save();
+}
+async function move(delta) {
+  if (busy || !entries.length) return;
+  cursor=Math.max(0,Math.min(order.length-1,cursor+delta)); await show();
+  $('workspace').scrollIntoView({block:'start'});
+}
+async function decide(decision) {
+  if (busy || !current) return;
+  remember(decision);
+  if (cursor<order.length-1) await move(1);
+  else status('Останній діалог. Рішення збережено; експортуй JSON.');
+}
+function download(name,text,type) {
+  const url=URL.createObjectURL(new Blob([text],{type}));
+  const link=document.createElement('a');link.href=url;link.download=name;
+  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$('dataset-file').addEventListener('change',async event=>{
+  const file=event.target.files[0]; if (!file) return;
+  event.target.disabled=true;setBusy(true);++renderVersion;
+  sourceFile=file;entries=[];current=null;records=new Map();$('workspace').classList.add('hidden');
+  for (const id of ['export','hashes']) $(id).disabled=true;
+  status('Індексація файлу…');
+  try {
+    const indexed=await indexFile(file,n=>status(`Індексація: ${Math.round(100*n/file.size)}%`));
+    entries=indexed.lines;source=indexed.source;
+    if (!entries.length) throw new Error('Файл не містить діалогів.');
+    // Validate one row before offering imports; do not silently accept JSON arrays.
+    await readDialogue(file,entries[0]);
+    mode='random';seed=42;cursor=0;order=makeOrder(entries.length,mode,seed);
+    $('order').value=mode; $('seed').value=seed;
+    try { const raw=localStorage.getItem(storageKey());if(raw) applySaved(JSON.parse(raw)); } catch { /* explicit JSON import remains available */ }
+    $('position').max=entries.length;$('total').textContent='/ '+entries.length;
+    $('welcome').classList.add('hidden');$('workspace').classList.remove('hidden');
+    for (const id of ['export','hashes']) $(id).disabled=false;
+    await show();
+  } catch (error) { status(error.message,true); }
+  finally { event.target.disabled=false;if(!current) {setBusy(false);for(const id of ['include','exclude','later','clear','notes']) $(id).disabled=true;} }
+});
+$('notes').addEventListener('input',()=>remember());
+$('prev').addEventListener('click',()=>move(-1));$('next').addEventListener('click',()=>move(1));
+for (const decision of ['include','exclude','later']) $(decision).addEventListener('click',()=>decide(decision));
+$('clear').addEventListener('click',()=>{
+  if (!current || busy) return;
+  // A pending tombstone preserves the reset when importing an older export.
+  remember('pending');
+});
+$('position').addEventListener('change',async()=>{
+  if (busy) return;
+  const position=Number($('position').value);
+  if (!Number.isInteger(position) || position<1 || position>order.length) { $('position').value=cursor+1;return; }
+  cursor=position-1;await show();
+});
+function reorder() {
+  if (busy || !entries.length) return;
+  const value=Number($('seed').value);
+  if (!Number.isSafeInteger(value)) { $('seed').value=seed;return; }
+  const rowIndex=order[cursor];mode=$('order').value;seed=value;
+  order=makeOrder(entries.length,mode,seed);cursor=order.indexOf(rowIndex);show();
+}
+$('order').addEventListener('change',reorder);$('seed').addEventListener('change',reorder);
+$('pending').addEventListener('click',async()=>{
+  if (busy) return;
+  const marked=new Set(Array.from(records.values()).filter(r=>r.decision!=='pending').map(r=>r.row_index));
+  for (let step=1;step<=order.length;step++) {
+    const i=(cursor+step)%order.length;
+    if (!marked.has(order[i])) { cursor=i;await show();return; }
+  }
+  status('Усі діалоги позначено. Відкладені можна переглянути повторно; експортуй рішення.');
+});
+$('restore').addEventListener('click',()=>{
+  if (busy) { status('Зачекай, поки завершиться завантаження діалогу.');return; }
+  if (!sourceFile || !entries.length || $('export').disabled) {
+    status('Спочатку натисни «Обрати JSONL» і відкрий той самий датасет, для якого збережено рішення.');
+    return;
+  }
+  $('decisions-file').click();
+});
+$('decisions-file').addEventListener('change',async event=>{
+  const file=event.target.files[0];if(!file || !source || busy) return;
+  try {
+    let saved;try{saved=JSON.parse(await file.text());}catch{throw new Error('Некоректний JSON із рішеннями.');}
+    applySaved(saved);await show();status('Рішення відновлено; новіші локальні записи збережено.');
+  } catch(error) { status(error.message,true); }
+  finally { event.target.value=''; }
+});
+$('export').addEventListener('click',()=>{
+  if (busy || !source) return;
+  download('promptwork-decisions-'+source.crc32+'.json',JSON.stringify(session(),null,2)+'\n','application/json');
+});
+$('hashes').addEventListener('click',()=>{
+  if (busy || !source) return;
+  const selected=Array.from(records.values()).filter(r=>r.decision==='include').sort((a,b)=>a.row_index-b.row_index);
+  download('selected_hashes.txt',selected.map(r=>r.id+'\t'+r.language.replace(/[\t\r\n]/g,' ')+'\n').join(''),'text/plain');
+});
+</script>
+</body>
+</html>

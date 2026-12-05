@@ -1,0 +1,68 @@
+# Reproducible joint pilot
+
+The former combined.py is now `python -m promptwork score`. Models and formulas
+are unchanged. Use the same prepared JSONL, selection flags, snapshots and dtype
+when comparing with an earlier run; source paths/timestamps/git metadata differ.
+The final assistant candidate is a reference proxy, not factual ground truth.
+
+Install `.[data,analysis,neural]` from the root pyproject. One-time model caching
+is explicit; neither scoring nor summary commands download anything:
+
+```sh
+python -m promptwork prepare models --config configs/combined_pilot.json --download
+python -m promptwork prepare models --config configs/combined_pilot.json --check-only
+```
+
+For the historical pinned pilot, the config contains input SHA-256 and exact model
+revisions. CLI flags override its parameters, but cannot silently bypass its
+checksum. Use it only with its matching input:
+
+```sh
+python -m promptwork score --axes gaussian,observer --config configs/combined_pilot.json --real --no-text --run-dir results/pilot-new
+```
+
+For another prepared input, pass its parameters directly. Example for cached
+Qwen2.5-0.5B observer and the pinned Qwen3 embedding model:
+
+```sh
+python -m promptwork score --axes gaussian,observer,hindsight \
+  --input data/wildchat/wildchat_english_7d6490e4_s0-7_f0.05.jsonl \
+  --language English --limit 200 --select top --screen-top 20 --seed 42 \
+  --real --device mps --dtype float32 --embed-batch-size 1 --no-text \
+  --run-dir results/pilot-three-new
+python -m promptwork summarize results/pilot-three-new
+```
+
+Use `--device cuda --dtype float16` on a T4. To reproduce Qwen3-4B runs, explicitly
+set --observer-model Qwen/Qwen3-4B and --observer-revision
+1cfa9a7208912126459214e8b04321603b3df60c. Models/dtypes are not directly comparable.
+For the older first-200-line experiment, create that input window first; --limit
+samples eligible conversations and never means a prefix. New validation studies
+should use a planned random sample instead of Gaussian-top selection.
+
+The pipeline scores Gaussian for every selected eligible conversation. The
+all/random/top switch chooses observer-judged conversations. Hindsight scores only
+those judged conversations and shares the already loaded observer; first user
+turns have no hindsight. Temporary sem_low is the median non-first user gain of
+the selected pool unless explicitly set; this is not a validated threshold.
+
+Outputs: common numeric-only turns.csv, original combined_turns.csv and
+screened_turns.csv, selected_hashes.txt, run_manifest.json, run.log, quadrants.png,
+and with hindsight three_axes.png. selected_dialogues.jsonl and review.jsonl retain
+private text/candidates; do not display or publish them. The new table preserves
+numeric observer diagnostics including JS_shift/model_misinfo_event/max_sim_prev_user.
+Special EOS is allowed in model metadata; no decoded dataset tokens are exported.
+
+```sh
+python -m promptwork compare OLD_RUN NEW_RUN
+python -m promptwork check-observer --device cpu
+```
+
+The first command reads CSVs only. The second loads a cached model and compares
+cache-based scores to full forward, so run it manually. Float32 joint scoring
+also has a preflight; low-precision runs explicitly skip that preflight.
+
+Resume a completed matching run by repeating its score command with --resume.
+Incomplete directories are preserved and require a new run directory. The
+output-free colab/combined.ipynb invokes this CLI with the pinned Qwen3-4B,
+embedding batch size 1 and the historical input-window/selection settings.

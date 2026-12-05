@@ -1,21 +1,31 @@
-# Python environments and caches
-.venv/
+# Root environment; Python caches are ignored recursively
+/.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 
 # Packaging outputs
-*.egg-info/
-build/
-dist/
+/*.egg-info/
+/build/
+/dist/
 
-# Local datasets, experiment outputs, and obsolete scripts
-data/
-results/
-archive/
+# Root-local datasets, experiment outputs, and historical scripts
+/data/
+/results/
+/archive/
 
 # Local reference material
-measuring semantic progress.pdf
+/measuring semantic progress.pdf
 
 # Operating-system and interactive-session files
 .DS_Store
+
+# Read-only dataset audits
+/.scratch/
+
+# Refactoring safety net: local environments and golden artifacts
+/.baseline/
+
+# Preserve local artifacts left by the retired observer demo
+/demo-andrii/results/
+/demo-andrii/results_combined/

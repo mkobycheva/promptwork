@@ -4,8 +4,8 @@ import sys
 import numpy as np
 import pytest
 from promptwork import HashingEmbedder, IGConfig, score_dialogue
-from promptwork.core import ReferenceGaussianPosterior
-from promptwork.segment import split_evidence
+from promptwork.gaussian.core import ReferenceGaussianPosterior
+from promptwork.gaussian.segment import split_evidence
 
 
 def turn(role, text):

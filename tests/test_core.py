@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from promptwork.core import GaussianPosterior, ReferenceGaussianPosterior
+from promptwork.gaussian.core import GaussianPosterior, ReferenceGaussianPosterior
 
 
 @pytest.mark.parametrize('dim', [1, 7, 32])
