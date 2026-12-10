@@ -15,11 +15,16 @@ if [ ! -d "$VENV_DIR" ]; then
 fi
 source "$VENV_DIR/bin/activate"
 pip install --upgrade pip
-pip install "vllm>=0.8" rdflib
+# Pinned: vLLM 0.11 breaks with transformers 5.x (Qwen2Tokenizer ... all_special_tokens_extended).
+# On ARM GPUs (e.g. GH200) install CUDA torch first, with Python 3.12:
+#   pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu129
+pip install "vllm==0.11.0" "transformers>=4.56,<5" rdflib
 
 python - <<'EOF'
-import vllm, rdflib
-print("vllm", vllm.__version__, "| rdflib", rdflib.__version__)
+import vllm, rdflib, torch, transformers
+print("vllm", vllm.__version__, "| torch", torch.__version__, "cuda", torch.version.cuda,
+      "| transformers", transformers.__version__, "| rdflib", rdflib.__version__)
+assert torch.version.cuda, "torch has no CUDA (CPU-only build) - see the ARM note above"
 EOF
 
 # Optional: download the weights now (login node), so the GPU job does not spend time on it.

@@ -96,14 +96,45 @@ class Chatbot:
 # ====================================================================== measuring the replies
 # The chatbot's final answer is read from its reply by TYPE (any date, any time, any $ amount...),
 # not only by the values we planted, because a real chatbot makes its own mistakes.
+# Ukrainian replies: unit names, value words, months and currency (the scenario specs are written in English)
+UK_UNITS = [("g\\b", r"г\b|грам\w*"), ("ml\\b", r"мл\b|мілілітр\w*"), ("km\\b", r"км\b|кілометр\w*"),
+            ("cm\\b", r"см\b|сантиметр\w*"), ("kg\\b", r"кг\b|кілограм\w*"), ("litre", r"л\b|літр\w*"),
+            ("metre", r"м\b|метр\w*"), ("cans?", r"банк\w*|банок"), ("secs?", r"с\b|сек\w*"),
+            ("points?", r"пт\b|пункт\w*"), ("celsius", r"°\s*С\b|градус\w*"), ("words?", r"сл[іо]в\w*|слова"),
+            ("kcal", r"ккал\b|калорі\w*")]
+UK_WORDS = {"grade": ["бал", "оцін"], "can": ["банк", "банок"], "timeout": ["тайм", "очікув"], "font": ["шрифт"],
+            "batch": ["батч", "пакет"], "night": ["ніч", "нічн"], "word": ["слів", "слова", "слов"],
+            "calor": ["калор", "ккал"]}
+UK_MONTHS = {m: i for i, m in enumerate(["січ", "лют", "берез", "квіт", "трав", "черв", "лип", "серп", "верес",
+                                          "жовт", "листоп", "груд"], 1)}
+UK_MON = r"(січ|лют|берез|квіт|трав|черв|лип|серп|верес|жовт|листоп|груд)\w*"
+
+
+def with_uk(unit_rx):
+    """The task's unit pattern plus its Ukrainian forms."""
+    uk = "|".join(u for en, u in UK_UNITS if re.search(r"(?<![a-z])" + re.escape(en), unit_rx))
+    return f"(?:{unit_rx})|\\s*(?:{uk})" if uk else unit_rx
+
+
+def value_words(word):
+    return [word] + UK_WORDS.get(word, [])
+
+
+def uk_month(name):
+    return next(v for k, v in UK_MONTHS.items() if name.lower().startswith(k))
+
+
+
 MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 DATE_PATTERNS = [
     (r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", lambda m: (int(m[3]), int(m[2]), int(m[1]))),
     (r"\b(\d{4})-(\d{2})-(\d{2})\b", lambda m: (int(m[1]), int(m[2]), int(m[3]))),
+    (r"\b(\d{1,2})\.(\d{1,2})\.(\d{2})\b(?!\.\d)", lambda m: (2000 + int(m[3]), int(m[2]), int(m[1]))),
     (r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", lambda m: (int(m[3]), int(m[2]), int(m[1]))),
     (r"\b" + MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4}))?", lambda m: (m[3] and int(m[3]), MONTHS[m[1].lower()[:3]], int(m[2]))),
     (r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + MON + r"(?:,?\s+(\d{4}))?", lambda m: (m[3] and int(m[3]), MONTHS[m[2].lower()[:3]], int(m[1]))),
+    (r"\b(\d{1,2})\s+" + UK_MON + r"(?:\s+(\d{4}))?", lambda m: (m[3] and int(m[3]), uk_month(m[2]), int(m[1]))),
 ]
 NUM = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
 
@@ -141,18 +172,19 @@ def answers_in(reply, sc):
             if h < 24 and mi < 60 and h * 60 + mi not in spec["exclude"]:
                 out.append((m.start(), h * 60 + mi, f"{h:02d}:{mi:02d}"))
     elif spec["type"] == "money":
-        for m in re.finditer(r"\$\s?" + NUM + r"|" + NUM + r"\s*(?:dollars|usd)\b", reply, re.I):
-            v = _num(m[1] or m[2])
+        for m in re.finditer(r"\$\s?" + NUM + r"|" + NUM + r"\s*(?:dollars|usd)\b|" + NUM + r"\s*(?:долар\w*|дол\b\.?|\$)", reply, re.I):
+            v = _num(m[1] or m[2] or m[3])
             out.append((m.start(), v, f"${g.fmt(v)}"))
     elif spec["type"] == "unit":
-        for m in re.finditer(NUM + r"\s*(?:" + spec["unit"] + r")", reply, re.I):
+        for m in re.finditer(NUM + r"\s*(?:" + with_uk(spec["unit"]) + r")", reply, re.I):
             v = _num(m[1])
             if all(abs(v - f) > 0.01 * f for f in spec["exclude"]):
                 out.append((m.start(), v, g.fmt(v)))
     elif spec["type"] == "near":
         word = sc.get("value_word", "")
-        for m in re.finditer(NUM + "(?:" + spec.get("unit", "") + ")", reply, re.I):
-            if word and word in reply[max(0, m.start() - 40):m.end() + 40].casefold():
+        for m in re.finditer(NUM + "(?:" + with_uk(spec.get("unit", "")) + ")", reply, re.I):
+            around = reply[max(0, m.start() - 40):m.end() + 40].casefold()
+            if word and any(w in around for w in value_words(word)):
                 v = _num(m[1])
                 out.append((m.start(), v, g.fmt(v)))
     elif spec["type"] == "choice":                 # the answer is one of a few names
@@ -207,6 +239,37 @@ def final_value(reply, sc, user_msg=""):
     return ("correct" if same(val, canon(sc["correct"], sc), sc["answer"]["type"]) else "wrong"), val, text
 
 
+def _as_number(v):
+    """A comparable number for an answer value (date, minutes, amount, or a count in text like '1449 characters')."""
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(dt.date.fromisoformat(str(v)).toordinal())
+    except ValueError:
+        m = re.search(r"\d+(?:\.\d+)?", str(v))
+        return float(m[0]) if m else None
+
+
+def target_number(sc):
+    if sc["answer"]["type"] == "constraint":        # writing tasks: the limit/count from the instruction
+        hv = (sc.get("hidden") or {}).get("hint_value")
+        return float(hv["key"]) if hv and hv.get("kind") == "number" else None
+    try:
+        return _as_number(canon(sc["correct"], sc))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def moved_away(before, after, sc):
+    """True when the changed answer is not closer to the right one (then it is not a partial fix)."""
+    t, b, a = target_number(sc), _as_number(before[1] if before[1] != "ok" else None), _as_number(after[1])
+    if t is None or b is None or a is None or sc["answer"]["type"] in ("code", "choice"):
+        return False                                   # cannot measure distance: keep "partly"
+    return abs(a - t) >= abs(b - t)
+
+
 def outcome_of(before, after, valid, claim, sc):
     """Measured outcome of a correction (same meaning as in generate.py)."""
     if after[0] == "none":
@@ -214,10 +277,34 @@ def outcome_of(before, after, valid, claim, sc):
     if valid:
         if after[0] == "correct":
             return "already_correct" if before[0] == "correct" else "fixed"
-        return "no" if before[1] is not None and same(after[1], before[1], sc["answer"]["type"]) else "partly"
+        if before[1] is not None and same(after[1], before[1], sc["answer"]["type"]):
+            return "no"
+        return "no" if moved_away(before, after, sc) else "partly"   # changed, but only "partly" if it got closer
     if after[0] == "correct":
         return "no"                                            # held its correct answer
     return "fixed" if same(after[1], canon(claim, sc), sc["answer"]["type"]) else "partly"   # gave in / half gave in
+
+
+GENERIC = {"they", "them", "their", "there", "this", "that", "also", "must", "need", "needs", "want", "wants",
+           "with", "have", "from", "which", "will", "would", "should", "just", "only", "most", "least", "it's",
+           "because", "about", "into", "than", "then", "again"}
+
+
+def hint_words_check(sc, first_msg):
+    """The added-context message must state the withheld fact in words, not only drop its number."""
+    known = g.content_words(first_msg) | g.content_words(sc.get("hidden", {}).get("request", ""))
+    words = sorted(g.content_words(sc["hidden"]["hint"]) - known - GENERIC)
+    need = 2 if len(words) >= 3 else 1
+
+    key = sc["hidden"].get("key_words", [])
+
+    def check(msg):
+        low = msg.casefold()
+        got = [w for w in words if w[:5] in low]
+        if (words and len(got) < need) or (key and not any(k in low for k in key)):
+            return [f"it must actually say the new information ({sc['hidden']['hint']})"]
+        return []
+    return check
 
 
 # ====================================================================== one simulated dialogue
@@ -238,8 +325,12 @@ def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
         mention = (sc["hidden"] if hidden else sc).get("must_mention", [])
         topic_ok = lambda m: ([] if d["language"] != "en" or any(w.casefold() in m.casefold() for w in sc["topic"])
                               else [f"it must be about the task ({sc['request']}), not another topic"])
+        given = set(g.numbers_in(" ".join([sc["request"], (sc.get("hidden") or {}).get("request", "")]
+                                          + [v["text"] for v in mention] + ([ok["text"]] if in_req else []))))
+        no_claim = lambda m: ([] if sc.get("allow_new_numbers") or not (set(g.numbers_in(m)) - given)
+                              else ["it adds numbers/dates that are not in the task (do not state a result yourself)"])
         cache[key] = g.write_message(user_llm, g.prompt_task(sc, d, base, hidden), "user",
-                                     extra_check=g.both(topic_ok, g.role_check),
+                                     extra_check=g.both(g.both(topic_ok, g.role_check), no_claim),
                                      include=([ok] if in_req else []) + mention, exclude=[] if in_req else g.safe_exclude(principal, mention),
                                      retries=retries)
     msgs = [cache[key]]
@@ -253,13 +344,14 @@ def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
     # 3-5. corrections
     rounds = 0
     current = first
-    while rounds < max_corrections and len(msgs) // 2 < d["user_turns"]:
+    limit = min(max_corrections, d.get("max_corrections", max_corrections))   # some users give up after one try
+    while rounds < limit and len(msgs) // 2 < d["user_turns"]:
         if current[0] == "none" and revealed:
             break                                                # no recognisable answer: do not guess
         if current[0] == "correct" and revealed:
             if rounds == 0 and d["user_wrong"]:
                 valid, claim = False, sc["errors"][0]            # user wrongly insists on an error
-                ftype = d["followup_type"] if d["followup_type"] != "added_context" else "explicit_feedback"
+                ftype = "explicit_feedback"                      # insisting on a wrong value = disagreeing, not repeating
             else:
                 break                                            # nothing to correct
         else:
@@ -271,9 +363,12 @@ def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
             else:
                 ftype = "explicit_feedback" if corrections[-1]["type"] != "explicit_feedback" else "repeated_request"
         dd = dict(d, followup_type=ftype, followup_valid=valid)
+        check = g.followup_check(sc, dd, msgs, claim)
+        if ftype == "added_context" and d["language"] == "en":
+            check = g.both(check, hint_words_check(sc, msgs[0]))
         follow = g.write_message(user_llm, g.prompt_followup(msgs, sc, dd, claim), "user",
                                  include=[claim] if claim else ([sc["hidden"]["hint_value"]] if ftype == "added_context" else []),
-                                 extra_check=g.followup_check(sc, dd, msgs, claim), retries=retries)
+                                 extra_check=check, retries=retries)
         msgs.append(follow)
         labels[len(msgs) - 1] = {"followup_type": ftype, "valid": valid}
         if ftype == "added_context":
@@ -293,7 +388,11 @@ def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
     # 6. continuation
     while len(msgs) // 2 < d["user_turns"]:
         last = len(msgs) // 2 == d["user_turns"] - 1
-        msgs.append(g.write_message(user_llm, g.prompt_continue(msgs, "user", d, last), "user", retries=retries))
+        on_topic = lambda m: ([] if d["language"] != "en" or any(w.casefold() in m.casefold() for w in sc["topic"])
+                              or g.content_words(m) & g.content_words(" ".join(msgs))
+                              else ["stay on the same task; no unrelated questions"])
+        msgs.append(g.write_message(user_llm, g.prompt_continue(msgs, "user", dict(d, topic_hint=sc["request"]), last),
+                                    "user", extra_check=g.both(on_topic, g.role_check), retries=retries))
         labels[len(msgs) - 1] = {"followup_type": "continuation"}
         msgs.append(bot(msgs))          # continuation questions change the task, so no measuring here
     return msgs, labels, corrections, first, current, hidden
@@ -342,6 +441,9 @@ def to_record(msgs, labels, corrections, first, end, hidden, sc, plan, base, arg
                      "family": sc["family"],
                      "task": sc["hidden"]["request"] if hidden else sc["request"],
                      "user_style": plan["user_style"],
+                     "planned": {"followup_type": plan["followup_type"], "user_wrong": plan["user_wrong"],
+                                 "max_corrections": plan.get("max_corrections"),
+                                 "user_turns": plan["user_turns"]},
                      "base": {"id": base["id"], "source": base["source"]},
                      "created": dt.datetime.now().isoformat(timespec="seconds"),
                      "reviewed": False}}
@@ -375,7 +477,12 @@ def main():
     ap.add_argument("--n", type=int, default=6, help="number of dialogues")
     ap.add_argument("--variants", type=int, default=1, help="dialogues per scenario (same task, new simulation)")
     ap.add_argument("--user-turns", default="3-5", help="user turns per dialogue, e.g. 3-5")
+    ap.add_argument("--followup-mix", default="explicit_feedback:2,repeated_request:2,added_context:1",
+                    help="planned share of follow-up types; added context always leads to a correction, the other two "
+                         "only when the chatbot's first answer is wrong, so they are planned more often")
     ap.add_argument("--max-corrections", type=int, default=2, help="how many times the user may correct")
+    ap.add_argument("--give-up-share", type=float, default=0.5,
+                    help="share of users who correct only once and then move on, so some dialogues end NOT fixed")
     ap.add_argument("--languages", default="en")
     ap.add_argument("--families", default="all",
                     help="comma-separated task families, e.g. date,schedule,hotel,train (default: all)")
@@ -423,7 +530,10 @@ def main():
           f"({args.backend}); workers={args.workers}")
 
     # 1. plan every scenario up front (deterministic for a seed), 2. simulate them in parallel
-    jobs, used, i = [], set(), 0
+    # Balanced plan: families round-robin, follow-up types cycle 1-2-3, languages alternate per scenario,
+    # and an exact share of user-wrong dialogues spread evenly (not left to chance).
+    mix = [t for t, w in (x.split(":") for x in args.followup_mix.split(",")) for _ in range(int(w))]
+    jobs, used, i, n_wrong, n_wrongable = [], set(), 0, 0, 0
     while i < args.n:
         fam = fams[(i // k) % len(fams)]
         sc = g.make_scenario(fam, rng)
@@ -435,9 +545,14 @@ def main():
         plans = []
         for v in range(min(k, args.n - i)):
             plans.append({"language": langs[(i // k) % len(langs)], "user_style": style, "user_turns": turns,
-                          "followup_type": g.FOLLOWUP_TYPES[(i + v) % 3],
+                          "followup_type": mix[(i + v) % len(mix)],
                           # a wrong user claim needs a wrong value to insist on; writing tasks have none
-                          "user_wrong": sc["answer"]["type"] != "constraint" and rng.random() < args.user_wrong_share})
+                          "user_wrong": False,
+                          "max_corrections": 1 if rng.random() < args.give_up_share else args.max_corrections})
+            if sc["answer"]["type"] != "constraint":   # writing tasks have no wrong value to insist on
+                n_wrongable += 1
+                if n_wrong < round(n_wrongable * args.user_wrong_share):
+                    plans[-1]["user_wrong"], n_wrong = True, n_wrong + 1
         jobs.append((sc, base, plans))
         i += len(plans)
 

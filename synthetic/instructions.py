@@ -127,7 +127,7 @@ def make_instructions(V):
                     [fact("comparison", "items", lit(", ".join(items))), fact("comparison", "format", lit("table")),
                      fact("comparison", "columns", lit(", ".join(cols)))], [lit(items[0]), lit(items[1]), colv],
                     dict(request=f"a comparison of {', '.join(items)} (the format is not mentioned yet)",
-                         hint=f"they need it as a table with the columns {', '.join(cols)}", hint_value=colv,
+                         hint=f"they need it as a table with the columns {', '.join(cols)}", hint_value=colv, key_words=["table"],
                          error=V("no table", "no table", "text"), must_mention=[lit(items[0]), lit(items[1])]))
 
     # 4. text without a banned word ---------------------------------------------------------------

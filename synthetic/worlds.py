@@ -179,7 +179,7 @@ def make_worlds(V, fmt, time_value, date_value):
                     key=f"{company}{people}{amount}", world=["Company", "Role", "Person", "ApprovalRule", "Expense"],
                     request=f"who has to approve a ${amount} expense at {company}: {rule}",
                     ignored="the approval limits", correct=pv[ok], errors=[pv[p] for p in people if p != ok],
-                    avoid=[], facts=f, must_mention=[money(amount), pv[lead], pv[head], pv[cfo]],
+                    avoid=[], facts=f, must_mention=[money(amount), pv[lead], pv[head], pv[cfo], money(l1), money(l2)],   # the limits too, or the chatbot can only guess
                     answer={"type": "choice"})
 
     # ---------------------------------------------------------------- 7. train connection

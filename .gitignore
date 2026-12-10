@@ -19,3 +19,7 @@ measuring semantic progress.pdf
 
 # Operating-system and interactive-session files
 .DS_Store
+# Synthetic data runs and packages
+results_cluster/
+results_local/
+*.zip

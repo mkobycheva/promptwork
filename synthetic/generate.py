@@ -57,7 +57,7 @@ LENGTHS = {
 }
 L = LENGTHS["real"]
 CONTINUATIONS = [
-    "asks for the next step of their bigger task (something that naturally comes after this answer)",
+    "asks for the next step with this same task (something that naturally comes after this answer)",
     "asks to present the result in a different format (a short table, a list, or a message they can send)",
     "asks a related practical question (how to avoid this problem next time, what to watch out for)",
     "asks a what-if question with a small change to the situation",
@@ -446,12 +446,19 @@ def task_facts(sc):
     return [{"s": "task", "p": "given", "o": v["text"], "v": v} for v in vals]
 
 
+def fact_in(msg, v):
+    """A fact value appears in a message; a list value ("A, B, C") counts when every item appears."""
+    if v["kind"] == "text" and ", " in v["text"]:
+        return all(part.strip().casefold() in msg.casefold() for part in v["text"].split(","))
+    return contains(msg, v)
+
+
 def facts_per_turn(msgs, sc):
     """For every user turn: indices of facts that appear in it for the first time (ground truth for
     how much new information the user contributed)."""
     facts, seen, out = task_facts(sc), set(), {}
     for i in range(0, len(msgs), 2):
-        new = [k for k, f in enumerate(facts) if k not in seen and contains(msgs[i], f["v"])]
+        new = [k for k, f in enumerate(facts) if k not in seen and fact_in(msgs[i], f["v"])]
         seen.update(new)
         out[i] = new
     return out
@@ -614,10 +621,11 @@ def prompt_reaction(msgs, value, d):
 
 def prompt_continue(msgs, role, d, last):
     if role == "user":
-        what = ("thanks the assistant briefly and asks one last small question" if last
+        what = ("thanks the assistant briefly and asks one last small question about it" if last
                 else random.Random(len(msgs) + len(msgs[0])).choice(CONTINUATIONS))
         return "\n".join([HEADER.format(lang=LANG_NAMES[d["language"]]), "Chat so far:", history(msgs), "",
-                          f"Write the USER's next message: the user {what}. Do not ask again about the earlier answer.",
+                          f"Write the USER's next message: the user {what}. Do not ask again about the earlier answer."
+                          + (f" Stay on the same task ({d['topic_hint']}); no unrelated questions." if d.get("topic_hint") else ""),
                           f"Style: {d['user_style']}. {L['user'][0]}-{L['user'][1]} words, as real users write.",
                           examples_line("continuation", len(msgs) * 7 + len(msgs[0]))])
     return "\n".join([HEADER.format(lang=LANG_NAMES[d["language"]]), "Chat so far:", history(msgs), "",
@@ -867,6 +875,9 @@ def fake_response(prompt):
         return (f"please help me with {req[1] if req else ''} {val} {need} price total minute python week cups miles "
                 "config inches gallons pounds feet slide timeout batch size temperature limit target").strip()
     if "Write the USER's next message" in prompt:
+        hint = re.search(r"adds new information they did not mention before: (.+?)\. ", prompt)
+        if hint:
+            return f"oh, also, {hint[1]} {val}".strip()
         if "says directly" in prompt or "should be" in prompt:
             return f"that's wrong {val}".strip()
         return f"please help me with this task about price total minute python week cups miles config inches slide timeout batch size temperature limit target again {val}".strip()

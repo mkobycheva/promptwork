@@ -14,20 +14,18 @@ if [ "${1:-}" = "stop" ]; then
   exit 0
 fi
 
-start() {  # name model gpus tp port maxlen
-  local name=$1 model=$2 gpus=$3 tp=$4 port=$5 maxlen=$6
+start() {  # name model gpus tp port maxlen mem_util extra_args
+  local name=$1 model=$2 gpus=$3 tp=$4 port=$5 maxlen=$6 mem=$7 extra=$8
   echo "starting $name: $model on GPU(s) $gpus, port $port"
   CUDA_VISIBLE_DEVICES="$gpus" nohup vllm serve "$model" \
       --host 127.0.0.1 --port "$port" \
       --tensor-parallel-size "$tp" \
       --max-model-len "$maxlen" \
-      --gpu-memory-utilization "$GPU_MEM_UTIL" \
+      --gpu-memory-utilization "$mem" $extra \
       > "logs/vllm_$name.log" 2>&1 &
   echo $! > "logs/vllm_$name.pid"
 }
 
-start user "$USER_MODEL" "$USER_GPUS" "$USER_TP" "$USER_PORT" "$USER_MAX_LEN"
-start assistant "$ASSISTANT_MODEL" "$ASSISTANT_GPUS" "$ASSISTANT_TP" "$ASSISTANT_PORT" "$ASSISTANT_MAX_LEN"
 
 wait_ready() {  # name port pidfile
   local name=$1 port=$2 pid
@@ -43,5 +41,16 @@ wait_ready() {  # name port pidfile
   done
   echo "ERROR: $name server not ready after 30 min (see logs/vllm_$name.log)"; return 1
 }
-wait_ready user "$USER_PORT"
-wait_ready assistant "$ASSISTANT_PORT"
+USER_MEM="${USER_MEM_UTIL:-$GPU_MEM_UTIL}"
+ASSISTANT_MEM="${ASSISTANT_MEM_UTIL:-$GPU_MEM_UTIL}"
+start user "$USER_MODEL" "$USER_GPUS" "$USER_TP" "$USER_PORT" "$USER_MAX_LEN" "$USER_MEM" "${USER_EXTRA_ARGS:-}"
+if [ "$USER_GPUS" = "$ASSISTANT_GPUS" ]; then
+  # Same GPU: start one after the other, so each server measures the memory left correctly.
+  wait_ready user "$USER_PORT"
+  start assistant "$ASSISTANT_MODEL" "$ASSISTANT_GPUS" "$ASSISTANT_TP" "$ASSISTANT_PORT" "$ASSISTANT_MAX_LEN" "$ASSISTANT_MEM" "${ASSISTANT_EXTRA_ARGS:-}"
+  wait_ready assistant "$ASSISTANT_PORT"
+else
+  start assistant "$ASSISTANT_MODEL" "$ASSISTANT_GPUS" "$ASSISTANT_TP" "$ASSISTANT_PORT" "$ASSISTANT_MAX_LEN" "$ASSISTANT_MEM" "${ASSISTANT_EXTRA_ARGS:-}"
+  wait_ready user "$USER_PORT"
+  wait_ready assistant "$ASSISTANT_PORT"
+fi
