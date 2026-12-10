@@ -1,18 +1,9 @@
-"""Token-aligned scoring with lazy HF loading and bounded response-only logits."""
+"""Shared token log-probabilities and paired scoring for both influence axes."""
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+import math
 import numpy as np
-from .interactions import Interaction, null_partners
-from .metrics import summarize_advantages
-
-# Kleine Buening et al., arXiv:2603.12273; public reference repository:
-# https://github.com/lasgroup/user_interactions (Apache-2.0). Independent measurement implementation.
-HINDSIGHT_TEMPLATE = (
-    '=== HINDSIGHT CONTEXT ===\n'
-    '[The following is a future user message. Use this to guide your answer to the user prompt.]\n'
-    '{followup}'
-)
 
 
 class Backend(Protocol):
@@ -73,10 +64,10 @@ class HFBackend:
     """Offline local snapshot; no embedding model, generation, cache or training.
 
     Local loading is shared through promptwork.models; this backend does not
-    import the observer or create a second copy when given a loaded model.
+    depend on either axis or create a second copy when given a loaded model.
     """
     def __init__(self, model_path, device=None, seed=42, dtype='float32'):
-        from ..models import load_language_model
+        from .models import load_language_model
         import torch
         # Preserve the standalone backend's MPS/CPU default.
         device = device or ('mps' if torch.backends.mps.is_available() else 'cpu')
@@ -86,14 +77,16 @@ class HFBackend:
         self.torch, self.model, self.tokenizer = torch, model, tokenizer
         self.device = str(next(model.parameters()).device)
         self.path = str(Path(model_path).expanduser().resolve())
+        self.max_sequence_tokens = context_limit(model, tokenizer)
 
     @classmethod
     def from_loaded_model(cls, model, tokenizer):
-        """Reuse an observer as-is: no load, cast, device move or extra model copy."""
+        """Reuse loaded weights as-is: no load, cast, device move or extra model copy."""
         import torch
         backend = cls.__new__(cls)
         backend.torch, backend.model, backend.tokenizer = torch, model, tokenizer
         backend.device = str(next(model.parameters()).device)
+        backend.max_sequence_tokens = context_limit(model, tokenizer)
         return backend
 
     def token_logprobs(self, prompt_ids, response_ids):
@@ -144,60 +137,78 @@ class HFBackend:
         return result
 
 
-def _render(tokenizer, messages):
+def context_limit(model, tokenizer):
+    """Ignore tokenizer sentinel values; honor the smaller declared context cap."""
+    values = [getattr(getattr(model, 'config', None), 'max_position_embeddings', None),
+              getattr(tokenizer, 'model_max_length', None)]
+    limits = [int(v) for v in values if isinstance(v, (int, float)) and 0 < v < 10**9]
+    return min(limits) if limits else None
+
+
+class SkipScoring(ValueError):
+    """A fixed input pair cannot be scored without truncation."""
+
+
+def prompt_ids(tokenizer, messages):
     try:
-        return tokenizer.apply_chat_template(messages, tokenize=False,
+        text = tokenizer.apply_chat_template(messages, tokenize=False,
             add_generation_prompt=True, enable_thinking=False)
     except TypeError:
-        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-
-
-def prompt_ids(tokenizer, history, followup=None, max_prompt_tokens=2048):
-    """None means the base prompt; an empty followup still creates the fixed block."""
-    if max_prompt_tokens < 1:
-        raise ValueError('max_prompt_tokens must be positive')
-    messages = [dict(m) for m in history]
-    if followup is not None:
-        messages.append({'role': 'assistant',
-                         'content': HINDSIGHT_TEMPLATE.format(followup=followup.strip())})
-    ids = tokenizer(_render(tokenizer, messages), add_special_tokens=False)['input_ids']
+        text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    ids = tokenizer(text, add_special_tokens=False)['input_ids']
     if not ids:
-        raise ValueError('Prompt has no tokens')
-    return ids[-max_prompt_tokens:], max(0, len(ids) - max_prompt_tokens)
+        raise SkipScoring('empty_prompt')
+    return ids
 
 
-def response_ids(tokenizer, response, append_eos=True, max_response_tokens=512):
-    if max_response_tokens < 1:
-        raise ValueError('max_response_tokens must be positive')
+def response_ids(tokenizer, response, append_eos=True):
     text = response.rstrip()
+    if not text:
+        raise SkipScoring('empty_response')
     if append_eos:
         if not tokenizer.eos_token:
             raise ValueError('append_eos requires a tokenizer EOS token')
         text += tokenizer.eos_token
     ids = tokenizer(text, add_special_tokens=False)['input_ids']
     if not ids:
-        raise ValueError('Response has no tokens')
-    return ids[:max_response_tokens], max(0, len(ids) - max_response_tokens)
+        raise SkipScoring('empty_response')
+    return ids
 
 
 @dataclass
 class Prepared:
     base_prompt: list[int]
-    hindsight_prompt: list[int]
+    after_prompt: list[int]
     response: list[int]
-    base_removed: int
-    hindsight_removed: int
-    response_removed: int
 
 
-def prepare(interaction, tokenizer, max_prompt_tokens=2048, max_response_tokens=512, append_eos=True):
-    base, b = prompt_ids(tokenizer, interaction.history, None, max_prompt_tokens)
-    hindsight, h = prompt_ids(tokenizer, interaction.history, interaction.followup, max_prompt_tokens)
-    first, r = response_ids(tokenizer, interaction.response, append_eos, max_response_tokens)
-    second, _ = response_ids(tokenizer, interaction.response, append_eos, max_response_tokens)
-    if first != second:
-        raise AssertionError('Base and hindsight response IDs must be identical')
-    return Prepared(base, hindsight, first, b, h, r)
+def prepare_pair(tokenizer, before, after, response, *, max_prompt_tokens=2048,
+                 max_response_tokens=512, append_eos=True, max_sequence_tokens=None):
+    """Tokenize the fixed histories intact; oversized pairs are never shortened."""
+    if min(max_prompt_tokens, max_response_tokens) < 1:
+        raise ValueError('Token limits must be positive')
+    ids = response_ids(tokenizer, response, append_eos)
+    if len(ids) > max_response_tokens:
+        raise SkipScoring('response_limit')
+    base, changed = prompt_ids(tokenizer, before), prompt_ids(tokenizer, after)
+    if max(len(base), len(changed)) > max_prompt_tokens:
+        raise SkipScoring('prompt_limit')
+    if max_sequence_tokens and max(len(base), len(changed)) + len(ids) > max_sequence_tokens:
+        raise SkipScoring('model_context_limit')
+    return Prepared(base, changed, ids)
+
+
+def summarize_advantages(base, after) -> dict:
+    """Average over every retained response token, including appended EOS."""
+    base, after = np.asarray(base, dtype=np.float64), np.asarray(after, dtype=np.float64)
+    if base.ndim != 1 or base.size == 0 or base.shape != after.shape:
+        raise ValueError('Expected equal nonempty one-dimensional log-prob arrays')
+    if not np.isfinite(base).all() or not np.isfinite(after).all():
+        raise ValueError('Log probabilities must be finite')
+    a = after - base
+    result = {'mean_A': float(a.mean()), 'mean_abs_A': float(np.abs(a).mean())}
+    result.update({key + '_bits': value / math.log(2) for key, value in result.items()})
+    return result
 
 
 def batched_logprobs(backend, prompts, responses, batch_size=4, *, conversation_ids=None):
@@ -232,8 +243,8 @@ def preflight(backend, batch_size=4):
         tok = backend.tokenizer
         requests = [([{'role': 'user', 'content': 'Synthetic ' + 'x' * i}], 'Z' * (i + 1))
                     for i in (1, 3, 7)]
-        prompts = [prompt_ids(tok, h, None, 256)[0] for h, y in requests]
-        responses = [response_ids(tok, y, True, 64)[0] for h, y in requests]
+        prompts = [prompt_ids(tok, h) for h, y in requests]
+        responses = [response_ids(tok, y) for h, y in requests]
         batch = batched_logprobs(backend, prompts, responses, max(2, batch_size))
         single = batched_logprobs(backend, prompts, responses, 1)
         result['max_abs_difference'] = max(float(np.max(np.abs(a - b))) for a,b in zip(batch,single))
@@ -243,40 +254,31 @@ def preflight(backend, batch_size=4):
     return result
 
 
-def score_interactions(interactions: list[Interaction], backend: Backend, *, tau=.1,
-                       max_prompt_tokens=2048, max_response_tokens=512, append_eos=True,
-                       batch_size=4, null_control=False, seed=42):
-    """Return rows, numeric advantage arrays, and aggregate truncation/null metadata."""
-    prepared = [prepare(i, backend.tokenizer, max_prompt_tokens, max_response_tokens, append_eos)
-                for i in interactions]
+def score_changes(interactions, backend, prepare, *, max_prompt_tokens=2048,
+                  max_response_tokens=512, append_eos=True, batch_size=4):
+    """Score each fixed pair twice; retain a reason and empty values on skips."""
+    rows, prepared, selected = [], [], []
+    for item in interactions:
+        row = {'id':item.id, 'source':item.source, 'language':item.language,
+               'msg_index':item.msg_index, 'user_turn_no':item.user_turn_no,
+               **dict.fromkeys(('mean_A','mean_abs_A','mean_A_bits','mean_abs_A_bits')),
+               'skip_reason':None}
+        rows.append(row)
+        try:
+            pair = prepare(item, backend.tokenizer, max_prompt_tokens=max_prompt_tokens,
+                max_response_tokens=max_response_tokens, append_eos=append_eos,
+                max_sequence_tokens=getattr(backend, 'max_sequence_tokens', None))
+        except SkipScoring as error:
+            row['skip_reason'] = str(error)
+            continue
+        prepared.append(pair)
+        selected.append(len(rows)-1)
     responses = [p.response for p in prepared]
-    ids = [item.id for item in interactions]
-    base = batched_logprobs(backend, [p.base_prompt for p in prepared], responses, batch_size, conversation_ids=ids)
-    hindsight = batched_logprobs(backend, [p.hindsight_prompt for p in prepared], responses, batch_size, conversation_ids=ids)
-    partners = null_partners(interactions, seed) if null_control else [None] * len(interactions)
-    null, null_removed = {}, 0
-    indices = [i for i, j in enumerate(partners) if j is not None]
-    if indices:
-        prompts = []
-        for i in indices:
-            p, removed = prompt_ids(backend.tokenizer, interactions[i].history,
-                                   interactions[partners[i]].followup, max_prompt_tokens)
-            prompts.append(p)
-            null_removed += bool(removed)
-        values = batched_logprobs(backend, prompts, [responses[i] for i in indices], batch_size,
-                                  conversation_ids=[ids[i] for i in indices])
-        null = dict(zip(indices, values))
-    rows, advantages = [], []
-    for i, (item, p) in enumerate(zip(interactions, prepared)):
-        metrics = summarize_advantages(base[i], hindsight[i], tau, null.get(i))
-        if null_control and i not in null:
-            metrics.update(mean_A_null=None, mean_abs_A_null=None,
-                           frac_abs_gt_tau_null=None, specificity=None)
-        rows.append({'id': item.id, 'source': item.source, 'language': item.language,
-                     'msg_index': item.msg_index, 'user_turn_no': item.user_turn_no, **metrics,
-                     'n_truncated': p.base_removed + p.hindsight_removed + p.response_removed,
-                     'prompt_truncated': bool(p.base_removed or p.hindsight_removed),
-                     'response_truncated': bool(p.response_removed)})
-        advantages.append(hindsight[i] - base[i])
-    return rows, advantages, {'null_unavailable': len(interactions) - len(indices) if null_control else 0,
-                              'null_prompt_truncated_interactions': null_removed}
+    ids = [rows[i]['id'] for i in selected]
+    base = batched_logprobs(backend, [p.base_prompt for p in prepared], responses,
+                           batch_size, conversation_ids=ids)
+    after = batched_logprobs(backend, [p.after_prompt for p in prepared], responses,
+                            batch_size, conversation_ids=ids)
+    for index, before, changed in zip(selected, base, after):
+        rows[index].update(summarize_advantages(before, changed))
+    return rows

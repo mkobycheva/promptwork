@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "promptwork"
 version = "0.1.0"
-description = "Gaussian, observer-UIG and hindsight measurements for dialogues"
+description = "Information gain, forward influence and hindsight influence for dialogues"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
 
@@ -14,14 +14,14 @@ st = ["sentence-transformers"]
 dev = ["pytest>=7"]
 data = ["huggingface_hub", "pyarrow"]
 neural = ["torch>=2.2", "transformers>=4.51,<6", "sentence-transformers>=3,<7", "huggingface_hub"]
-analysis = ["pandas>=2", "scipy", "matplotlib"]
+analysis = ["pandas>=2", "matplotlib"]
 
 [tool.setuptools.packages.find]
 include = ["promptwork*"]
 
 [tool.setuptools.package-data]
+"promptwork" = ["report_template.html"]
 "promptwork.loaders" = ["fixtures/*.json"]
-"promptwork.hindsight" = ["controls.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

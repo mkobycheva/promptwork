@@ -39,27 +39,14 @@ class IGConfig:
 
 @dataclass
 class TurnScore:
-    index: int              #position in output
+    index: int              #position in the input sequence
     role: str               #role (user, assistant)
-    n_chunks: int           #chunks left
-    n_active_chunks: int    #chunks processed w weight!=0
-    weights: list[float]    #final chunk weights
-    ig: float               #ig of turn
-    cumulative_ig: float    #cumulative ig
+    information_gain_nats: float               # turn information gain, in nats
 
 
 @dataclass
 class DialogueScore:
     turns: list[TurnScore] = field(default_factory=list)
-    total: float = 0.0
-
-    def by_role(self) -> dict[str, float]:      #sum of ig for user and assistant separately
-        return {role: sum(t.ig for t in self.turns if t.role == role)
-                for role in ('user', 'assistant')}
-
-    @property
-    def user_share(self) -> float:              #user ig/total ig
-        return self.by_role()['user'] / self.total if self.total else 0.0
 
 
 def _weights(z, anchor, config):                                    #anchor - against what we are comparing
@@ -77,7 +64,8 @@ def score_dialogue(turns: Sequence[Mapping[str, str]], embedder: Embedder,
     """Score supported turns in original order; all gains are natural-log nats.
 
     Ignored roles produce no result row. Row indices refer to the input sequence.
-    Disabled turns report weights of 1, zero gain, and zero active chunks.
+    Each row contains only its input index, role and IG. Disabled turns have zero
+    gain. Chunking and relevance weights are internal to the calculation.
     """
     prepared = []                                                       #part 1 - prep
     texts = dict.fromkeys([])                                           #empty dict (ordered set of rows for embeddings)
@@ -128,14 +116,10 @@ def score_dialogue(turns: Sequence[Mapping[str, str]], embedder: Embedder,
         posterior = GaussianPosterior(vectors.shape[1], config.sigma0_sq)   #creating uncertanty value
     result = DialogueScore()                                                #part 3 - calculating
     for index, role, chunks, anchor, enabled in prepared:                   #iterating over those tuples of roles, chunks, anchor etc.
-        weights = np.ones(len(chunks), dtype=np.float64)                    #initiating weights
         ig = 0.0                                                            #initiating ig
         if enabled and chunks:                                              #for enabled and non-empty chunks
             z = np.stack([embeddings[chunk] for chunk in chunks])           #z - matrix of stacked raw embeddings
             weights = _weights(z, embeddings[anchor] if anchor is not None else None, config) #calc weights
             ig = posterior.update(z, weights / config.sigma_sq)             #updating uncertainty and calc ig
-        result.total += ig                                                  #appending ig
-        result.turns.append(TurnScore(index, role, len(chunks),             
-                           int(np.count_nonzero(weights)) if enabled else 0,
-                           weights.tolist(), ig, result.total))
+        result.turns.append(TurnScore(index, role, ig))
     return result

@@ -15,6 +15,8 @@ import pytest
 
 from promptwork.loaders import wildchat as prepare
 from promptwork import pipeline as runner
+from promptwork.loaders.selection import select_dialogues
+from promptwork.reporting import TURN_COLUMNS
 
 
 def make_rows(n=12):
@@ -110,13 +112,16 @@ def test_selection(tmp_path):
     a, b = tmp_path / 'a.jsonl', tmp_path / 'b.jsonl'
     a.write_text(''.join(json.dumps(row) + '\n' for row in rows))
     b.write_text(''.join(json.dumps(row) + '\n' for row in reversed(rows)))
-    selected, used = runner.select_gaussian_dialogues(a, 'all', 5, 2, 42, 4, 5)
+    selected, used = select_dialogues(a, 'all', 5, 2, 42, 4, 5)
+    selected = list(selected)
     assert used == ['English', 'Chinese']  # Tie-breaking is alphabetic.
     assert len(selected) == 10 and all(4 <= len(row['turns']) <= 5 for row in selected)
-    assert (selected, used) == runner.select_gaussian_dialogues(a, 'all', 5, 2, 42, 4, 5)
-    assert (selected, used) == runner.select_gaussian_dialogues(b, 'all', 5, 2, 42, 4, 5)
-    assert selected != runner.select_gaussian_dialogues(a, 'all', 5, 2, 99, 4, 5)[0]
-    explicit, languages = runner.select_gaussian_dialogues(a, 'UKRAINIAN,english', 1000, 2, 42, 4, 5)
+    for path in (a,b):
+        again, labels = select_dialogues(path, 'all', 5, 2, 42, 4, 5)
+        assert (selected, used) == (list(again), labels)
+    assert selected != list(select_dialogues(a, 'all', 5, 2, 99, 4, 5)[0])
+    explicit, languages = select_dialogues(a, 'UKRAINIAN,english', 1000, 2, 42, 4, 5)
+    explicit = list(explicit)
     assert languages == ['English', 'Ukrainian']
     assert len(explicit) == sum(row['language'] in languages and 4 <= len(row['turns']) <= 5 for row in rows)
 
@@ -179,20 +184,25 @@ def test_run_artifacts_and_language_grouping(monkeypatch, tmp_path, capsys):
     run_dir = tmp_path / 'run'
     monkeypatch.setattr(sys, 'argv', ['run', '--input', str(source), '--run-dir', str(run_dir),
                                     '--model', str(model_path), '--n-per-language', '2', '--no-text'])
-    runner.gaussian_main()
+    runner.information_gain_main()
     import csv
-    with (run_dir / 'wildchat_scores.csv').open() as f:
-        scores = list(csv.DictReader(f))
-    with (run_dir / 'wildchat_turns.csv').open() as f:
-        turns = list(csv.DictReader(f))
+    with (run_dir / 'turns.csv').open() as stream:
+        reader = csv.DictReader(stream)
+        turns = list(reader)
+        assert reader.fieldnames == TURN_COLUMNS
+    assert not (run_dir/'wildchat_scores.csv').exists()
+    assert not (run_dir/'wildchat_turns.csv').exists()
     manifest = json.loads((run_dir / 'run_manifest.json').read_text())
-    assert len(scores) == 6 * 7 and {row['language'] for row in scores} == {'English', 'Chinese', 'Ukrainian'}
-    assert all(row['text_prefix'] == '' for row in turns)
+    assert len({(r['conversation_id'],r['config']) for r in turns}) == 6 * 7
+    assert {row['language'] for row in turns} == {'English','Chinese','Ukrainian'}
+    assert not {'n_chunks','n_active_chunks','mean_weight','ig_nats','cumulative_ig_nats',
+                'text_prefix','user_share','total'}.intersection(turns[0])
+    assert all(float(row['information_gain_bits']) >= 0 for row in turns)
     assert manifest['input_sha256'] == runner.sha256_file(source)
     assert manifest['seed'] == 42 and manifest['n_per_language'] == 2
     assert len(manifest['configs']) == 7
     assert manifest['configs']['both|none']['sigma_sq'] == .25
-    assert set(manifest['versions']) == {'numpy', 'sentence_transformers', 'torch', 'promptwork'}
+    assert {'numpy','sentence-transformers','torch','promptwork'} <= set(manifest['versions'])
     assert manifest['model_snapshot_commit'] is None
     assert manifest['embedding_norms']['count'] > 0
     assert len((run_dir / 'selected_hashes.txt').read_text().splitlines()) == 6

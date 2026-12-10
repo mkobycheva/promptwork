@@ -1,4 +1,4 @@
-"""Gaussian information gain for user and assistant dialogue turns."""
+"""Information gain and dialogue influence measurements; neural imports are lazy."""
 from .embedders import Embedder, HashingEmbedder, SentenceTransformerEmbedder
 from .gaussian import DialogueScore, IGConfig, TurnScore, score_dialogue
 

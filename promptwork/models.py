@@ -1,4 +1,4 @@
-"""Small offline model loader shared by observers, hindsight and controls.
+"""Small offline model loader shared by forwards, hindsight and controls.
 
 No neural imports at module import time; callers may share the returned objects.
 """
@@ -68,8 +68,9 @@ import json
 def prepare_models(config, check_only=False):
     from huggingface_hub import snapshot_download
     paths = {}
-    for role in ('embed', 'observer'):
-        repo, revision = config[f'{role}_model'], config[f'{role}_revision']
+    for role, model_key, revision_key in (('embed','embed_model','embed_revision'),
+                                           ('model','model','model_revision')):
+        repo, revision = config[model_key], config[revision_key]
         if not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise ValueError(f'{role}_revision must be a full commit SHA')
         paths[role] = snapshot_download(repo_id=repo, revision=revision,

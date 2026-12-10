@@ -1,238 +1,14 @@
-"""Write numeric-only per-model/per-source hindsight summaries; never load a model.
+"""Write numeric axis tables, manifests and summaries; never load a model.
 
 Usage: python -m promptwork summarize RUN_DIRECTORY
-No text, token strings, conversation IDs or instantiated prompts are copied.
+HTML reports contain private dialogue text and must remain local; stdout is text-free.
 """
 import argparse
-from collections import defaultdict
 import csv
 import json
 import math
 from pathlib import Path
-import statistics
 import numpy as np
-
-BOOTSTRAP_REPETITIONS = 2000
-BOOTSTRAP_SEED = 42
-
-METRICS = ('n_tokens', 'log_ratio_sum', 'mean_A', 'mean_abs_A', 'sum_pos', 'sum_neg',
-           'frac_abs_gt_tau', 'max_abs_A', 'base_nll_mean', 'log_ratio_sum_bits',
-           'mean_A_bits', 'mean_abs_A_bits', 'mean_A_null', 'mean_abs_A_null',
-           'frac_abs_gt_tau_null', 'specificity')
-
-
-def percentile(values, p):
-    ordered = sorted(values)
-    at = (len(ordered) - 1) * p
-    low, high = math.floor(at), math.ceil(at)
-    return ordered[low] + (ordered[high] - ordered[low]) * (at - low)
-
-
-def paired_differences(rows):
-    """Retain within-interaction pairs; unavailable null values stay missing."""
-    result = {}
-    for left, right, label in (
-            ('mean_A', 'mean_A_null', 'mean_A - mean_A_null'),
-            ('frac_abs_gt_tau', 'frac_abs_gt_tau_null', 'frac_abs_gt_tau - frac_abs_gt_tau_null')):
-        values = [float(r[left]) - float(r[right]) for r in rows
-                  if r.get(left) not in (None, '') and r.get(right) not in (None, '')]
-        if not all(math.isfinite(v) for v in values):
-            raise ValueError('Non-finite paired metric')
-        result[label] = values
-    result['specificity'] = [float(r['specificity']) for r in rows
-                             if r.get('specificity') not in (None, '')]
-    if not all(math.isfinite(v) for v in result['specificity']):
-        raise ValueError('Non-finite specificity')
-    return result
-
-
-def specificity_stats(rows):
-    values = paired_differences(rows)['specificity']
-    return {'n': len(values), 'mean': statistics.mean(values) if values else None,
-            'median': statistics.median(values) if values else None,
-            'share_positive': sum(v > 0 for v in values) / len(values) if values else None}
-
-
-def truncation_stats(rows):
-    """Separate prompt/response flags; missing null metrics are not imputed."""
-    prompt = [str(r['prompt_truncated']).lower() == 'true' for r in rows]
-    response = [str(r['response_truncated']).lower() == 'true' for r in rows]
-    kept = [row for row, p, r in zip(rows, prompt, response) if not p and not r]
-    n = len(rows)
-    return {'prompt_share': sum(prompt) / n if n else None,
-            'response_share': sum(response) / n if n else None,
-            'any_share': sum(p or r for p, r in zip(prompt, response)) / n if n else None,
-            'n_non_truncated': len(kept), 'specificity': specificity_stats(kept)}
-
-
-def cluster_bootstrap(values, conversation_ids, seed=BOOTSTRAP_SEED, positive_share=False):
-    """Percentile CI, resampling whole conversations; target is interaction-weighted."""
-    values = np.asarray(values, dtype=np.float64)
-    ids = np.asarray(conversation_ids, dtype=str)
-    if values.ndim != 1 or ids.shape != values.shape or not np.isfinite(values).all():
-        raise ValueError('Expected matching finite values and conversation IDs')
-    if positive_share:
-        values = (values > 0).astype(np.float64)
-    _, inverse = np.unique(ids, return_inverse=True)
-    n = int(inverse.max()) + 1 if len(inverse) else 0
-    result = {'n_conversations': n, 'n_interactions': len(values), 'estimate': None,
-              'lower': None, 'upper': None, 'unreliable': n < 30}
-    if not n:
-        return result
-    sums = np.bincount(inverse, weights=values, minlength=n)
-    counts = np.bincount(inverse, minlength=n)
-    result['estimate'] = float(sums.sum() / counts.sum())
-    rng = np.random.default_rng(seed)
-    replicates = np.empty(BOOTSTRAP_REPETITIONS)
-    for start in range(0, BOOTSTRAP_REPETITIONS, 200):
-        stop = min(start + 200, BOOTSTRAP_REPETITIONS)
-        sampled = rng.integers(0, n, size=(stop - start, n))
-        replicates[start:stop] = sums[sampled].sum(axis=1) / counts[sampled].sum(axis=1)
-    result['lower'], result['upper'] = map(float, np.quantile(replicates, [.025, .975]))
-    return result
-
-
-def uncertainty_stats(rows):
-    spec = [r for r in rows if r.get('specificity') not in (None, '')]
-    paired = [r for r in rows if r.get('mean_A') not in (None, '')
-              and r.get('mean_A_null') not in (None, '')]
-    values = [float(r['specificity']) for r in spec]
-    ids = [r['id'] for r in spec]
-    return {
-        'mean specificity': cluster_bootstrap(values, ids),
-        'mean paired difference of mean_A': cluster_bootstrap(
-            [float(r['mean_A']) - float(r['mean_A_null']) for r in paired], [r['id'] for r in paired]),
-        'share specificity > 0': cluster_bootstrap(values, ids, positive_share=True)}
-
-
-def average_ranks(values):
-    """One-based average ranks for ties, implemented with NumPy only."""
-    values = np.asarray(values, dtype=np.float64)
-    if values.ndim != 1 or not np.isfinite(values).all():
-        raise ValueError('Ranks require a finite one-dimensional array')
-    order = np.argsort(values, kind='mergesort')
-    ranks = np.empty(len(values), dtype=np.float64)
-    start = 0
-    while start < len(values):
-        end = start + 1
-        while end < len(values) and values[order[end]] == values[order[start]]:
-            end += 1
-        ranks[order[start:end]] = (start + 1 + end) / 2
-        start = end
-    return ranks
-
-
-def spearman(x, y):
-    """Undefined for fewer than two pairs or constant ranks; do not invent zero."""
-    x, y = average_ranks(x), average_ranks(y)
-    if x.shape != y.shape:
-        raise ValueError('Rank correlation requires matching pairs')
-    if len(x) < 2:
-        return None
-    x, y = x - x.mean(), y - y.mean()
-    scale = float(np.linalg.norm(x) * np.linalg.norm(y))
-    return float(np.clip(np.dot(x, y) / scale, -1., 1.)) if scale else None
-
-
-def length_correlations(rows):
-    result = {}
-    for column in ('n_tokens', 'base_nll_mean'):
-        paired = [(float(r['specificity']), float(r[column])) for r in rows
-                  if r.get('specificity') not in (None, '') and r.get(column) not in (None, '')]
-        result[column] = {'n': len(paired), 'rho': spearman(
-            [p[0] for p in paired], [p[1] for p in paired])}
-    return result
-
-
-def summarize_hindsight(directory):
-    root = Path(directory)
-    lines = ['# Hindsight measurement summary', '',
-             'Nats unless a column ends in _bits. Logged responses are off-policy;',
-             'these log-ratios are not KL estimates, factual novelty or correctness.', '']
-    found = False
-    for manifest_path in sorted(root.rglob('run_manifest.json')):
-        folder = manifest_path.parent
-        name = str(folder.relative_to(root))
-        if not (folder/'hindsight_interactions.csv').exists() and 'preflight' not in json.loads(manifest_path.read_text()):
-            continue
-        found = True
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-        lines += [f'## {name}', '', f'Status: {manifest.get("status", "unknown")}.']
-        outcome = manifest.get('preflight')
-        if outcome is None:
-            lines.append('Preflight: not run.')
-        else:
-            label = 'PASSED' if outcome.get('passed') is True else 'FAILED'
-            difference = outcome.get('max_abs_difference')
-            value = f'{difference:.8g}' if isinstance(difference,(int,float)) and math.isfinite(difference) else 'unavailable'
-            lines.append(f'Preflight: {label}; max abs difference (batched vs one-by-one): {value}.')
-        wall = manifest.get('wall_seconds')
-        if isinstance(wall, (int, float)):
-            lines.append(f'Wall time: {wall:.2f} seconds.')
-        lines += [f'Selected conversations: {manifest.get("n_conversations", 0)}; '
-                  f'interactions: {manifest.get("n_interactions", 0)}.',
-                  f'Null control unavailable: {manifest.get("null_unavailable", 0)} interactions.', '']
-        groups = defaultdict(list)
-        source_ids = defaultdict(set)
-        path = folder / 'hindsight_interactions.csv'
-        if path.exists():
-            with path.open(newline='', encoding='utf-8') as source:
-                for row in csv.DictReader(source):
-                    if row['source'] not in ('wildchat', 'wildfeedback', 'wildfeedback-curated', 'fixture'):
-                        raise ValueError('Unknown source label')
-                    groups[row['source']].append(row)
-                    source_ids[row['source']].add(row['id'])
-        for source, rows in sorted(groups.items()):
-            lines += [f'### Source: {source}', '',
-                      f'{len(rows)} interactions; {len(source_ids[source])} contributing conversations.', '',
-                      '| Metric | Mean | Median | p10 | p90 |', '|---|---:|---:|---:|---:|']
-            for key in METRICS:
-                values = [float(row[key]) for row in rows if row.get(key) not in (None, '')]
-                if not values:
-                    continue
-                if not all(math.isfinite(v) for v in values):
-                    raise ValueError('Non-finite numeric metric')
-                lines.append(f'| {key} | {statistics.mean(values):.6f} | {statistics.median(values):.6f} | '
-                             f'{percentile(values,.1):.6f} | {percentile(values,.9):.6f} |')
-            lines += ['', '| Paired difference | Mean | Median | n |', '|---|---:|---:|---:|']
-            for label, values in paired_differences(rows).items():
-                if values:
-                    lines.append(f'| {label} | {statistics.mean(values):.6f} | '
-                                 f'{statistics.median(values):.6f} | {len(values)} |')
-            for label, values in [('All', specificity_stats(rows)),
-                                  ('Non-truncated', truncation_stats(rows)['specificity'])]:
-                if values['n']:
-                    lines += ['', f"{label} specificity: mean={values['mean']:.6f}; "
-                              f"median={values['median']:.6f}; share > 0={values['share_positive']:.4f}; "
-                              f"n={values['n']}."]
-                else:
-                    lines += ['', f'{label} specificity: unavailable (no eligible paired interactions).']
-            lines += ['', f'Conversation-cluster bootstrap: {BOOTSTRAP_REPETITIONS} repetitions; '
-                      f'seed={BOOTSTRAP_SEED}; 95% percentile intervals (interaction-weighted).', '',
-                      '| Statistic | Estimate | 95% interval | Conversations | Reliability |',
-                      '|---|---:|---|---:|---|']
-            for label, interval in uncertainty_stats(rows).items():
-                n = interval['n_conversations']
-                if not n:
-                    lines.append(f'| {label} | unavailable | unavailable | 0 | no eligible pairs |')
-                else:
-                    reliability = 'UNRELIABLE (<30 conversations)' if interval['unreliable'] else '>=30 conversations'
-                    lines.append(f"| {label} | {interval['estimate']:.6f} | "
-                                 f"[{interval['lower']:.6f}, {interval['upper']:.6f}] | {n} | {reliability} |")
-            for column, correlation in length_correlations(rows).items():
-                rho = correlation['rho']
-                value = f'{rho:.6f}' if rho is not None else 'undefined (too few pairs or constant ranks)'
-                lines += ['', f"Spearman(specificity, {column}) = {value}; paired n={correlation['n']}."]
-            truncation = truncation_stats(rows)
-            lines += ['', f"Prompt-truncated share: {truncation['prompt_share']:.4f}; "
-                      f"response-truncated share: {truncation['response_share']:.4f}; "
-                      f"any-truncation share: {truncation['any_share']:.4f}.",
-                      f"Non-truncated interactions: {truncation['n_non_truncated']}.", '']
-    if not found:
-        lines.append('No run manifests found; no measurements summarized.')
-    (root / 'SUMMARY.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    print('Numeric hindsight summary written.')
-
 
 import hashlib
 import subprocess
@@ -276,7 +52,7 @@ def source_provenance():
 
 def versions():
     result = {'python': sys.version.split()[0]}
-    for name in ('numpy', 'pandas', 'scipy', 'matplotlib', 'torch', 'transformers',
+    for name in ('numpy', 'pandas', 'matplotlib', 'torch', 'transformers',
                  'sentence-transformers', 'huggingface_hub', 'promptwork'):
         try:
             result[name] = metadata.version(name)
@@ -300,18 +76,6 @@ def rank_correlation(x, y):
     return float(np.corrcoef(*ranks)[0,1])
 
 
-def hindsight_summary(df):
-    stats = {}
-    for name in HS_COLUMNS:
-        values = df[name].dropna().astype(float).to_numpy()
-        stats[name] = {'mean':float(values.mean()) if len(values) else None,
-                       'median':float(np.median(values)) if len(values) else None}
-    available = df['hs_mean_abs_A_bits'].notna()
-    return {'columns':stats, 'turns_with_hindsight':int(available.sum()),
-            'turns_without_hindsight':int((~available).sum()),
-            'spearman_with_sem_bits':rank_correlation(df['hs_mean_abs_A_bits'],df['sem_bits']),
-            'spearman_with_UIG_bits':rank_correlation(df['hs_mean_abs_A_bits'],df['UIG_bits'])}
-
 class Tee:
     def __init__(self, terminal, log):
         self.terminal, self.log = terminal, log
@@ -327,117 +91,176 @@ class Tee:
         self.log.flush()
 
 
-HS_COLUMNS = ['hs_mean_A_bits','hs_mean_abs_A_bits','hs_mean_abs_A_null_bits',
-              'hs_specificity_bits','hs_n_tokens','hs_truncated']
-
+SCORE_COLUMNS = ['information_gain_bits','forward_bits_per_token','forward_abs_bits_per_token',
+                 'hindsight_bits_per_token','hindsight_abs_bits_per_token']
 TURN_COLUMNS = ['conversation_id','source','language','msg_index','user_turn_no','config',
-                'sem_bits','UIG_bits','TWR','outcome','label','combined_label',*HS_COLUMNS]
+                *SCORE_COLUMNS,'forward_skip_reason','hindsight_skip_reason']
 
 
 def write_turns(run_dir, rows):
     """Common numeric-only user-turn table; axis-specific files remain auditable."""
     rows = list(rows)
-    extras = sorted({key for row in rows for key in row if key not in TURN_COLUMNS})
     temporary = Path(run_dir) / 'turns.tmp'
     with temporary.open('w',newline='',encoding='utf-8') as stream:
-        writer = csv.DictWriter(stream,fieldnames=TURN_COLUMNS+extras)
+        writer = csv.DictWriter(stream,fieldnames=TURN_COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
     temporary.replace(Path(run_dir)/'turns.csv')
 
 
-def summarize(root):
-    """Summarize any run or tree of runs without rendering text-bearing columns."""
-    root = Path(root)
-    if not root.is_dir():
-        raise ValueError('Run directory not found')
-    lines = ['# Run summary','','Numeric metrics only; no conversation text.','']
-    for manifest_path in sorted(root.rglob('run_manifest.json')):
-        folder = manifest_path.parent
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-        lines += [f'## {folder.relative_to(root)}','',
-                  f"Status: {manifest.get('status','completed')}; wall seconds: {manifest.get('wall_seconds','unavailable')}.",'']
-        path = folder/'turns.csv'
-        if not path.exists():
-            path = folder/'combined_turns.csv'
-        if not path.exists():
-            path = folder/'wildchat_turns.csv'
-        if not path.exists():
-            lines += ['No turn table.','']
-            continue
-        groups = defaultdict(list)
+def report_data(folder):
+    """Join scores to original message indices; missing scores stay unavailable."""
+    from .loaders.reader import read_jsonl
+    manifest=json.loads((folder/'run_manifest.json').read_text(encoding='utf-8'))
+    groups={}
+    path=folder/'turns.csv'
+    if path.exists():
         with path.open(newline='',encoding='utf-8') as stream:
             for row in csv.DictReader(stream):
-                if row.get('role','user') == 'user':
-                    groups[row.get('source','unspecified'),row.get('language','unspecified'),row.get('config','default')].append(row)
-        for (source,language,config), rows in sorted(groups.items()):
-            n = len({r.get('conversation_id',r.get('conversation')) for r in rows})
-            lines += [f'{source} / {language} / {config}: {n} conversations; {len(rows)} user turns.','',
-                      '| Metric | n | Mean | Median |','|---|---:|---:|---:|']
-            for key in ('sem_bits','UIG_bits','ig',*HS_COLUMNS):
-                values = [(1. if r[key]=='True' else 0. if r[key]=='False' else float(r[key]))
-                          for r in rows if r.get(key) not in (None,'')]
-                if values:
-                    lines.append(f'| {key} | {len(values)} | {statistics.mean(values):.6f} | {statistics.median(values):.6f} |')
-        hs = manifest.get('hindsight',{}).get('summary')
-        if hs:
-            lines += ['', 'Hindsight coverage: '+str(hs['turns_with_hindsight'])+' with values; '+
-                      str(hs['turns_without_hindsight'])+' without values.']
-        if manifest.get('error') or manifest.get('error_type'):
-            error = manifest.get('error',{})
-            lines += ['', 'Failure type: '+str(error.get('type',manifest.get('error_type','unknown')))]
-        lines += ['']
-    if list(root.rglob('hindsight_interactions.csv')) or any(
-            'preflight' in json.loads(p.read_text()) for p in root.rglob('run_manifest.json')):
-        summarize_hindsight(root)
-        lines += ['', (root/'SUMMARY.md').read_text(encoding='utf-8')]
-    (root/'SUMMARY.md').write_text('\n'.join(lines)+'\n',encoding='utf-8')
-    print('Numeric run summary written.')
+                key=(row['conversation_id'],row.get('config','default'))
+                group=groups.setdefault(key,{'id':key[0],'config':key[1],'rows':[],
+                    'language':row.get('language',''),'source':row.get('source','')})
+                row['msg_index']=int(row['msg_index'])
+                row['user_turn_no']=int(row['user_turn_no'])
+                for column in SCORE_COLUMNS:
+                    value=float(row[column]) if row.get(column) not in (None,'') else None
+                    if value is not None and not math.isfinite(value):
+                        raise ValueError('Report requires finite numeric scores')
+                    row[column]=value
+                if any(r['msg_index']==row['msg_index'] for r in group['rows']):
+                    raise ValueError('Duplicate message/config score row')
+                group['rows'].append(row)
+    wanted={key[0] for key in groups}
+    records={}
+    selected=folder/'selected_dialogues.jsonl'
+    if selected.exists():
+        records={c['id']:c for c in read_jsonl(selected) if c['id'] in wanted}
+    info=manifest.get('input',{})
+    original=info.get('path') or manifest.get('input_path')
+    expected=info.get('sha256') or manifest.get('input_sha256')
+    notices=[]
+    # Earlier selected-dialogue exports omitted meta. Recover it only from the
+    # checksum-verified original, never from ids or a different file version.
+    if original and expected:
+        original=Path(original)
+        if original.is_file() and sha256_file(original)==expected:
+            for record in read_jsonl(original):
+                if record['id'] not in wanted:continue
+                saved=records.get(record['id'])
+                if saved and saved['turns']!=record['turns']:
+                    raise ValueError('Report input messages differ from the selected snapshot')
+                records[record['id']]=record
+        else:
+            notices.append('Original input unavailable or changed; only saved selected-dialogue text/metadata is used.')
+    for group in groups.values():
+        group['rows'].sort(key=lambda r:r['msg_index'])
+        record=records.get(group['id'])
+        if record:
+            for row in group['rows']:
+                i=row['msg_index']
+                if i<0 or i>=len(record['turns']) or record['turns'][i]['role']!='user':
+                    raise ValueError('Score index does not match a user message')
+                if sum(m['role']=='user' for m in record['turns'][:i+1])!=row['user_turn_no']:
+                    raise ValueError('User turn numbering differs from the saved dialogue')
+            group['messages']=record['turns']
+            group['meta']=record.get('meta',{})
+        else:
+            group['messages']=[]
+            group['meta']={}
+        group['totals']={}
+        for column in SCORE_COLUMNS:
+            values=[r[column] for r in group['rows'] if r[column] is not None]
+            users=sum(m['role']=='user' for m in group['messages']) if record else len(group['rows'])
+            expected_count=users if column=='information_gain_bits' else max(0,users-1)
+            group['totals'][column]={'sum':math.fsum(values) if values else None,
+                                     'n':len(values),'expected':expected_count}
+    return {'status':manifest.get('status','unknown'),'axes':manifest.get('axes',manifest.get('parameters',{}).get('axes',[])),
+            'wall_seconds':manifest.get('wall_seconds'),
+            'preflight':manifest.get('preflight'),'models':manifest.get('models',{}),
+            'parameters':manifest.get('parameters',{}),'versions':manifest.get('versions',{}),
+            'token_policy':manifest.get('token_policy',{}),'ig_config':manifest.get('ig_config',{}),
+            'error_type':manifest.get('error',{}).get('type') or manifest.get('error_type'),
+            'notices':notices,'dialogues':list(groups.values())}
+
+
+def summarize(root, annotations=None):
+    """Write one self-contained, offline HTML review; preserve historical Markdown."""
+    from importlib.resources import files
+    root=Path(root)
+    if not root.is_dir():raise ValueError('Run directory not found')
+    runs=[]
+    for manifest in sorted(root.rglob('run_manifest.json')):
+        run=report_data(manifest.parent)
+        run['name']=str(manifest.parent.relative_to(root))
+        runs.append(run)
+    if not runs:raise ValueError('No run manifests found')
+    if annotations is not None:
+        saved=json.loads(Path(annotations).read_text(encoding='utf-8'))
+        if saved.get('version')!=1 or saved.get('task')!='user_contribution' or not isinstance(saved.get('records'),list):
+            raise ValueError('Unsupported annotation format')
+        labels={}
+        for entry in saved['records']:
+            cid=entry.get('conversation_id');index=entry.get('msg_index');value=entry.get('contribution')
+            if not isinstance(cid,str) or not cid or type(index) is not int or index<0 or type(value) is not bool:
+                raise ValueError('Invalid contribution annotation')
+            key=(cid,index)
+            if key in labels:raise ValueError('Duplicate contribution annotation')
+            labels[key]=entry
+        matched=set()
+        for run in runs:
+            for group in run['dialogues']:
+                group['contributions']={}
+                for (cid,index),entry in labels.items():
+                    if cid!=group['id']:continue
+                    messages=group['messages']
+                    if index>=len(messages) or messages[index]['role']!='user':
+                        raise ValueError('Annotation index does not match a saved user message')
+                    user_no=sum(m['role']=='user' for m in messages[:index+1])
+                    if entry.get('user_turn_no')!=user_no:
+                        raise ValueError('Annotation user turn numbering differs')
+                    group['contributions'][str(index)]=entry['contribution']
+                    matched.add((cid,index))
+        if labels and not matched:raise ValueError('No annotations match this report')
+        print(f'Contribution annotations matched: {len(matched)}; outside report: {len(labels)-len(matched)}.')
+    payload=json.dumps({'runs':runs,'columns':SCORE_COLUMNS},ensure_ascii=False,allow_nan=False)
+    payload=payload.replace('&',r'\u0026').replace('<',r'\u003c').replace('>',r'\u003e')
+    template=files('promptwork').joinpath('report_template.html').read_text(encoding='utf-8')
+    (root/'report.html').write_text(template.replace('__REPORT_DATA__',payload),encoding='utf-8')
+    print('Local HTML report written. It contains dialogue text; keep it private.')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Summarize existing run directories; no models.')
     parser.add_argument('run_dir')
+    parser.add_argument('--annotations',help='Binary user-contribution annotation JSON')
     args = parser.parse_args(argv)
-    summarize(args.run_dir)
+    summarize(args.run_dir,args.annotations)
 
 def read_rows(directory):
-    path = Path(directory) / 'combined_turns.csv'
-    rows = {}
-    with path.open(newline='', encoding='utf-8') as source:
-        reader = csv.DictReader(source)
-        required = {'conversation', 'turn', 'sem_bits', 'UIG_bits', 'combined_label'}
-        if not required <= set(reader.fieldnames or []):
-            raise ValueError(f'{path}: missing required columns')
-        for number, row in enumerate(reader, 2):
-            try:
-                key = (row['conversation'], int(row['turn']))
-                values = (float(row['sem_bits']), float(row['UIG_bits']), row['combined_label'])
-            except (ValueError, TypeError, KeyError) as exc:
-                raise ValueError(f'{path}:{number}: invalid key or numeric value') from exc
-            if not key[0] or key in rows:
-                raise ValueError(f'{path}:{number}: empty or duplicate key')
-            if not all(math.isfinite(value) for value in values[:2]):
-                raise ValueError(f'{path}:{number}: non-finite score')
-            rows[key] = values
+    path=Path(directory)/'turns.csv'
+    rows={}
+    with path.open(newline='',encoding='utf-8') as stream:
+        reader=csv.DictReader(stream)
+        if not {'conversation_id','msg_index','config',*SCORE_COLUMNS} <= set(reader.fieldnames or []):
+            raise ValueError('Missing required score columns')
+        for row in reader:
+            key=(row['conversation_id'],int(row['msg_index']),row['config'])
+            if not key[0] or key in rows:raise ValueError('Empty or duplicate key')
+            values=tuple(float(row[k]) if row[k] else None for k in SCORE_COLUMNS)
+            if any(v is not None and not math.isfinite(v) for v in values):raise ValueError('Non-finite score')
+            rows[key]=values
     return rows
 
 
-def compare(old, new, tolerance=1e-4):
-    """Return aggregate differences only; never include row text or IDs."""
-    common = old.keys() & new.keys()
-    result = {'old_rows': len(old), 'new_rows': len(new),
-              'missing_keys': len(old.keys() - new.keys()),
-              'extra_keys': len(new.keys() - old.keys()), 'label_mismatches': 0,
-              'sem_bits_mismatches': 0, 'UIG_bits_mismatches': 0,
-              'max_abs_sem_bits': 0., 'max_abs_UIG_bits': 0.}
-    for key in common:
-        a, b = old[key], new[key]
-        result['label_mismatches'] += a[2] != b[2]
-        for index, column in enumerate(('sem_bits', 'UIG_bits')):
-            error = abs(a[index] - b[index])
-            result['max_abs_' + column] = max(result['max_abs_' + column], error)
-            result[column + '_mismatches'] += error > tolerance
+def compare(old,new,tolerance=1e-4):
+    result={'old_rows':len(old),'new_rows':len(new),'missing_keys':len(old.keys()-new.keys()),
+            'extra_keys':len(new.keys()-old.keys())}
+    for i,column in enumerate(SCORE_COLUMNS):
+        errors=[abs(old[k][i]-new[k][i]) for k in old.keys()&new.keys()
+                if old[k][i] is not None and new[k][i] is not None]
+        missing=sum((old[k][i] is None)!=(new[k][i] is None) for k in old.keys()&new.keys())
+        result[column+'_mismatches']=missing+sum(e>tolerance for e in errors)
+        result['max_abs_'+column]=max(errors,default=0.)
     return result
 
 
@@ -456,8 +279,7 @@ def compare_main(argv=None):
         return 2
     for name, value in result.items():
         print(f'{name}: {value}')
-    equal = not any(result[key] for key in ('missing_keys', 'extra_keys', 'label_mismatches',
-                                           'sem_bits_mismatches', 'UIG_bits_mismatches'))
+    equal = not any(result[k] for k in ('missing_keys','extra_keys',*(c+'_mismatches' for c in SCORE_COLUMNS)))
     print('MATCH' if equal else 'DIFFERENT')
     return 0 if equal else 1
 

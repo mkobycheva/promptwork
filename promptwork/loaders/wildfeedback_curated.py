@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 from .wildchat import sha256_file
-from ..hindsight.interactions import extract_interactions
+from ..hindsight import extract_interactions
 
 REPO = 'microsoft/WildFeedback'
 SOURCE_REVISION = '8b1a3e530b949d6aacfad6ba8912e209a05bc846'

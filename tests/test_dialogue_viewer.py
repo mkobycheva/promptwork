@@ -44,8 +44,8 @@ def test_stream_index_unicode_order_and_restore(tmp_path):
   assert.deepEqual(lines.map(l=>l.line),[1,3]);
   const first=await readDialogue(file,lines[0]);
   assert.equal(first.turns[0].content,a.turns[0].content);
-  assert.equal(first.observerEligible,true);
-  assert.equal((await readDialogue(file,lines[1])).observerEligible,false);
+  assert.equal(first.forwardEligible,true);
+  assert.equal((await readDialogue(file,lines[1])).forwardEligible,false);
   const known=await indexFile(new File(['123456789'],'crc.jsonl'));
   assert.equal(known.source.crc32,'cbf43926');
   const empty=await indexFile(new File([' \n\t\r\n'],'empty.jsonl'));

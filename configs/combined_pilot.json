@@ -10,16 +10,11 @@
   "screen_top": 2,
   "embed_model": "Qwen/Qwen3-Embedding-0.6B",
   "embed_revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
-  "observer_model": "Qwen/Qwen2.5-0.5B-Instruct",
-  "observer_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
-  "length_norm": "mean",
-  "temperature": 1.0,
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "model_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
   "device": "auto",
   "dtype": "float32",
   "max_seq_length": 512,
-  "max_context_tokens": 3000,
-  "candidate_max_chars": 300,
-  "sem_low": null,
   "ig_config": {
     "sigma0_sq": 1.0,
     "sigma_sq": 0.25,
@@ -30,5 +25,8 @@
     "state_roles": "both",
     "user_relevance": "none",
     "join_wrapped_lines": true
-  }
+  },
+  "k_messages": 5,
+  "max_prompt_tokens": 2048,
+  "max_response_tokens": 512
 }

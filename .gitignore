@@ -10,7 +10,8 @@ __pycache__/
 /dist/
 
 # Root-local datasets, experiment outputs, and historical scripts
-/data/
+/data/*
+!/data/synthetic_dialogues.jsonl
 /results/
 /archive/
 
