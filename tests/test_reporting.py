@@ -99,6 +99,7 @@ def test_report_3d_navigation_and_text_rendering_without_network(tmp_path):
     if node is None:pytest.skip('Optional Node runtime unavailable')
     run=tmp_path/'run';make_run(run);summarize(run)
     data=payload(run/'report.html')
+    data['runs'][0]['dialogues'][0]['contributions']={'2':True,'4':False}
     second=json.loads(json.dumps(data['runs'][0]['dialogues'][0]));second['id']='invented-two'
     second['totals']['information_gain_bits']['sum']=10.
     second['totals']['forward_abs_bits_per_token']['sum']=.8
@@ -136,6 +137,7 @@ assert.equal(state.points.length,3);
 assert.equal(state.active.id,'invented');
 assert(elements.detail.textContent.includes('Invented </script><img'));
 assert(elements.detail.textContent.includes('Source labels'));
+for(const value of ['Yes','No','Not annotated'])assert(elements.detail.textContent.includes('Manual contribution: '+value));
 assert(elements.detail.textContent.includes('Response exceeds the token limit.'));
 assert(!drawn.includes('invented'));
 elements.labels.checked=true;elements.labels.onchange();
@@ -173,3 +175,20 @@ console.log('Report UI checks passed');
     result=subprocess.run([node,'-e',harness+script+assertions],capture_output=True,text=True,timeout=30)
     assert result.returncode==0,result.stderr
     assert result.stdout.strip()=='Report UI checks passed'
+
+
+def test_manual_contributions_preserve_false_and_missing_and_validate_join(tmp_path):
+    run=tmp_path/'run';make_run(run)
+    annotations=tmp_path/'annotations.json'
+    saved={'version':1,'task':'user_contribution','records':[
+        {'conversation_id':'invented','msg_index':2,'user_turn_no':2,'contribution':True},
+        {'conversation_id':'invented','msg_index':4,'user_turn_no':3,'contribution':False}]}
+    annotations.write_text(json.dumps(saved))
+    before=(run/'turns.csv').read_bytes()
+    summarize(run,annotations)
+    g=payload(run/'report.html')['runs'][0]['dialogues'][0]
+    assert g['contributions']=={'2':True,'4':False} and '0' not in g['contributions']
+    assert (run/'turns.csv').read_bytes()==before
+    saved['records'][0]['msg_index']=1
+    annotations.write_text(json.dumps(saved))
+    with pytest.raises(ValueError,match='user message'):summarize(run,annotations)

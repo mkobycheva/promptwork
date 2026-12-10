@@ -183,7 +183,7 @@ def report_data(folder):
             'notices':notices,'dialogues':list(groups.values())}
 
 
-def summarize(root):
+def summarize(root, annotations=None):
     """Write one self-contained, offline HTML review; preserve historical Markdown."""
     from importlib.resources import files
     root=Path(root)
@@ -194,6 +194,34 @@ def summarize(root):
         run['name']=str(manifest.parent.relative_to(root))
         runs.append(run)
     if not runs:raise ValueError('No run manifests found')
+    if annotations is not None:
+        saved=json.loads(Path(annotations).read_text(encoding='utf-8'))
+        if saved.get('version')!=1 or saved.get('task')!='user_contribution' or not isinstance(saved.get('records'),list):
+            raise ValueError('Unsupported annotation format')
+        labels={}
+        for entry in saved['records']:
+            cid=entry.get('conversation_id');index=entry.get('msg_index');value=entry.get('contribution')
+            if not isinstance(cid,str) or not cid or type(index) is not int or index<0 or type(value) is not bool:
+                raise ValueError('Invalid contribution annotation')
+            key=(cid,index)
+            if key in labels:raise ValueError('Duplicate contribution annotation')
+            labels[key]=entry
+        matched=set()
+        for run in runs:
+            for group in run['dialogues']:
+                group['contributions']={}
+                for (cid,index),entry in labels.items():
+                    if cid!=group['id']:continue
+                    messages=group['messages']
+                    if index>=len(messages) or messages[index]['role']!='user':
+                        raise ValueError('Annotation index does not match a saved user message')
+                    user_no=sum(m['role']=='user' for m in messages[:index+1])
+                    if entry.get('user_turn_no')!=user_no:
+                        raise ValueError('Annotation user turn numbering differs')
+                    group['contributions'][str(index)]=entry['contribution']
+                    matched.add((cid,index))
+        if labels and not matched:raise ValueError('No annotations match this report')
+        print(f'Contribution annotations matched: {len(matched)}; outside report: {len(labels)-len(matched)}.')
     payload=json.dumps({'runs':runs,'columns':SCORE_COLUMNS},ensure_ascii=False,allow_nan=False)
     payload=payload.replace('&',r'\u0026').replace('<',r'\u003c').replace('>',r'\u003e')
     template=files('promptwork').joinpath('report_template.html').read_text(encoding='utf-8')
@@ -204,8 +232,9 @@ def summarize(root):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Summarize existing run directories; no models.')
     parser.add_argument('run_dir')
+    parser.add_argument('--annotations',help='Binary user-contribution annotation JSON')
     args = parser.parse_args(argv)
-    summarize(args.run_dir)
+    summarize(args.run_dir,args.annotations)
 
 def read_rows(directory):
     path=Path(directory)/'turns.csv'
