@@ -1,0 +1,33 @@
+{
+  "jsonl": "data/wildfeedback_evaluation.jsonl",
+  "input_sha256": "4a46b2b36acc4eea51fc1854ffacaf3a56ebb3065a44daf24b69b5aab2986a62",
+  "language": "English",
+  "limit": 50,
+  "model": "Qwen/Qwen2.5-14B-Instruct",
+  "model_revision": "cf98f3b3bbb457ad9e2bb7baf9a0125b6b88caa8",
+  "embed_model": "Qwen/Qwen3-Embedding-0.6B",
+  "embed_revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+  "real": true,
+  "select": "all",
+  "seed": 42,
+  "min_turns": 4,
+  "max_turns": 40,
+  "device": "cuda",
+  "dtype": "bfloat16",
+  "embed_batch_size": 1,
+  "k_messages": 5,
+  "max_prompt_tokens": 8192,
+  "max_response_tokens": 2048,
+  "max_seq_length": 4096,
+  "ig_config": {
+    "sigma0_sq": 1.0,
+    "sigma_sq": 0.25,
+    "beta": 1.0,
+    "eta": 0.05,
+    "min_chunk_chars": 12,
+    "keep_short_turns": true,
+    "state_roles": "both",
+    "user_relevance": "none",
+    "join_wrapped_lines": true
+  }
+}
