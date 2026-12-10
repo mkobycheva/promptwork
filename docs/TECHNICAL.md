@@ -350,11 +350,7 @@ matching missing values. Keys are conversation_id, msg_index and config. Both ru
 must use the same current schema and method; old candidate-relative UIG is not
 comparable with the new Forward scores. Historical files are left unchanged.
 Neural scoring diagnostics are manual, not part of routine toy execution.
-No real models were run during the refactor. The Colab notebook keeps the earlier
-200-line prepared input windows, then --limit 200 --select top --screen-top 20
---seed 42 --language English; limit itself is a random eligible sample size.
-It uses --embed-batch-size 1 rather than rewriting source, and the pinned Qwen3-4B
-snapshot. Upload a freshly archived committed source ZIP plus prepared JSONL files.
+No real models were run during the refactor.
 
 ## Synthetic JSONL dataset
 
