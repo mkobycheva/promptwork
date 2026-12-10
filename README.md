@@ -81,14 +81,23 @@ scores, chunk statistics or cumulative gains.
 Forward and Hindsight both report signed mean A and mean |A| in bits per token:
 `forward_bits_per_token`, `forward_abs_bits_per_token`,
 `hindsight_bits_per_token`, and `hindsight_abs_bits_per_token`.
-Forward scores the full last assistant reply as a reference proxy; Hindsight
-scores the preceding reply. Both share one model, tokenizer and token scorer.
+Forward scores the explicit `reference_answer` stored in each JSONL record;
+without it, subsequent user turns have `no_reference`. Hindsight scores the
+preceding assistant reply. There is no automatic last-answer fallback. Both share one model, tokenizer and token scorer.
 There is no candidate softmax, answer prefix or independent context truncation.
 With K=5, contexts and full responses must fit the configured token limits;
 otherwise scores stay empty and a `*_skip_reason` explains why. First user turns
 have only Information Gain. The three-panel figure compares the signed means;
 absolute means are retained in the CSV for comparison. Null controls and automatic
 labels are removed. The hindsight template remains unchanged.
+Prepared evaluation JSONL can include a nonempty `reference_answer` at dialogue
+level and a boolean `turns[].labels.contribution` on user messages. Omit missing
+references and undecided labels; missing labels are not negative labels.
+The reader preserves both fields, the selected-dialogue snapshot retains them,
+and HTML reports display embedded contribution labels without a second file.
+Binary labels never enter the metric formulas. Changing labels or references
+changes the input checksum, so completed runs cannot silently resume against it.
+
 Selected-dialogue JSONL still contains text and must stay local. Exact dialogue
 selection is reproducible; floating-point results can differ across hardware, dtype and library versions.
 

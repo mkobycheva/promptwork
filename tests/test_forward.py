@@ -8,18 +8,20 @@ from promptwork.token_scoring import FakeBackend, SkipScoring, prepare_pair
 
 
 def conversation(contents=('u0','AZB','signal','a1','u2','AZB')):
-    return {'id':'invented','source':'fixture','language':'English','turns':[
+    return {'id':'invented','source':'fixture','language':'English','reference_answer':'AZB','turns':[
         {'role':'user' if i%2==0 else 'assistant','content':t} for i,t in enumerate(contents)]}
 
 
-def test_full_final_reference_and_original_user_indices():
-    c=conversation(('u0','A','u1','B','u2','A'*400))
+def test_explicit_reference_and_original_user_indices():
+    c=conversation(('u0','A','u1','B','u2','different final answer'))
+    c['reference_answer']='A'*400
     items=forward.extract_interactions([c])
     assert [(i.msg_index,i.user_turn_no) for i in items]==[(2,2),(4,3)]
     assert all(i.response=='A'*400 for i in items)
     assert items[0].history==c['turns'][:2]
-    assert forward.reference_answer([{'role':'assistant','content':'A'},
-        {'role':'assistant','content':'B'},{'role':'assistant','content':'A'}])=='A'
+    del c['reference_answer']
+    assert forward.reference_answer(c) is None
+    assert forward.extract_interactions([c])==[]
 
 
 def test_signed_and_absolute_means_no_candidate_normalization():

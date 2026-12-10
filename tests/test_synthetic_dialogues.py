@@ -12,6 +12,7 @@ def test_synthetic_dialogue_schema_and_variants():
     cases=defaultdict(list)
     for c in conversations:
         assert c['source']=='fixture' and c['language']=='English'
+        assert c['reference_answer']==c['turns'][-1]['content']
         assert [t['role'] for t in c['turns']]==['user','assistant']*3
         assert all(t['content'].strip() for t in c['turns'])
         assert c['turns'][1]['content'].count(c['meta']['error_text'])==1

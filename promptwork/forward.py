@@ -1,20 +1,20 @@
-"""Forward influence on the full last nonempty assistant reply, a reference proxy."""
+"""Forward influence on an explicitly supplied dialogue reference answer."""
 from .interactions import Interaction, history_window
 from .token_scoring import prepare_pair, score_changes
 
 FORWARD_PROBE = "Based only on the conversation above, what is the correct final answer? Reply with the answer only."
 
 
-def reference_answer(messages):
-    return next((m['content'] for m in reversed(messages)
-                 if m['role']=='assistant' and m['content'].strip()), None)
+def reference_answer(conversation):
+    answer = conversation.get('reference_answer')
+    return answer if isinstance(answer, str) and answer.strip() else None
 
 
 def extract_interactions(conversations, k_messages=5):
     result = []
     for conversation in conversations:
         messages = conversation['turns']
-        reference = reference_answer(messages)
+        reference = reference_answer(conversation)
         if reference is None:
             continue
         user_no = 0

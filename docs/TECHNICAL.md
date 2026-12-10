@@ -116,8 +116,8 @@ it has no semantic validity.
 ## Forward Influence
 
 For a user follow-up o, let H be the fixed history before it, including the
-preceding assistant reply. R is the full last nonempty assistant reply in the
-conversation. Both passes append the unchanged final-answer probe:
+preceding assistant reply. R is the explicit nonempty reference_answer in the
+conversation record. Without it, Forward skips with no_reference. Both passes append the unchanged final-answer probe:
 "Based only on the conversation above, what is the correct final answer? Reply
 with the answer only." The probe is context, not a candidate list.
 
@@ -131,11 +131,10 @@ forward_abs_bits_per_token = mean_j(abs(A_forward,j)) / ln(2)
 There are no alternative candidates, candidate softmax, temperature, 300-character
 prefix cap, or sum/mean switch. Vocabulary log-softmax is still required to read
 individual token probabilities. Averaging happens after the per-token difference.
-The full reference is used even when the final reply repeats an earlier reply;
-fixtures use the same reference rule, not their legacy candidates/correct fields.
-A logged final reply is a proxy, not verified correctness or a task specification.
-It can be incomplete, answer a different sub-question, or already appear in the
-history for a trailing user follow-up. A task-summary target is a future experiment.
+The full explicit reference is used. There is no last-assistant fallback and no
+reference inferred from legacy candidates/correct fields. Synthetic JSONL records
+carry their scripted targets explicitly; research records carry manual targets.
+A reference remains an experimental target, not independently verified truth.
 
 The first user turn has no Forward value. Subsequent turns use the original
 message index and 1-based user-turn count. Forward history ends with an assistant;

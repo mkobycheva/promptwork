@@ -16,6 +16,7 @@ from . import HashingEmbedder, IGConfig, score_dialogue
 from . import forward, hindsight
 from .embedders import AuditedEmbedder
 from .loaders import read_jsonl, load_fixtures
+from .loaders.schema import to_disk
 from .loaders.selection import select_dialogues
 from .models import cached_snapshot, load_language_model, load_embedder, device_name
 from .token_scoring import HFBackend, FakeBackend, preflight
@@ -129,8 +130,7 @@ def run_experiment(args,out_dir,manifest):
     (out_dir/'selected_hashes.txt').write_text(''.join(f"{c['id']}\t{c['language']}\n" for c in conversations))
     with (out_dir/'selected_dialogues.jsonl').open('w',encoding='utf-8') as target:
         for c in conversations:
-            target.write(json.dumps({'conversation_hash':c['id'],'language':c['language'],
-                                     'turns':c['turns']},ensure_ascii=False)+'\n')
+            target.write(json.dumps(to_disk(c),ensure_ascii=False)+'\n')
     if args.real:
         base,backend,manifest['models']=real_models(args)
     else:
@@ -177,7 +177,7 @@ def run_experiment(args,out_dir,manifest):
                 if axis not in args.axes:continue
                 score=measured[axis].get((c['id'],index))
                 reason=('not_selected' if c['id'] not in judged else 'initial_user_turn' if user_no==1 else
-                        'no_reference' if axis=='forward' and forward.reference_answer(c['turns']) is None else 'invalid_history')
+                        'no_reference' if axis=='forward' and forward.reference_answer(c) is None else 'invalid_history')
                 row[axis+'_bits_per_token']=score['mean_A_bits'] if score else None
                 row[axis+'_abs_bits_per_token']=score['mean_abs_A_bits'] if score else None
                 row[axis+'_skip_reason']=score['skip_reason'] if score else reason

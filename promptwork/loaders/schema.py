@@ -13,6 +13,7 @@ class Turn(_TurnOptional):
 
 class _ConversationOptional(TypedDict, total=False):
     meta: dict
+    reference_answer: str
 
 
 class Conversation(_ConversationOptional):
@@ -43,12 +44,18 @@ def from_disk(row: dict) -> Conversation:
             raise ValueError(f'turn {index}: content must be a string')
         if 'labels' in turn and not isinstance(turn['labels'], dict):
             raise ValueError(f'turn {index}: labels must be an object')
+        if 'contribution' in turn.get('labels', {}) and type(turn['labels']['contribution']) is not bool:
+            raise ValueError(f'turn {index}: contribution must be boolean')
     if 'meta' in row and not isinstance(row['meta'], dict):
         raise ValueError('meta must be an object')
     result = {'id': row['conversation_hash'], 'source': source,
               'language': row['language'], 'turns': row['turns']}
     if 'meta' in row:
         result['meta'] = row['meta']
+    if 'reference_answer' in row:
+        if not isinstance(row['reference_answer'], str) or not row['reference_answer'].strip():
+            raise ValueError('reference_answer must be a nonempty string or omitted')
+        result['reference_answer'] = row['reference_answer']
     return result
 
 
@@ -59,4 +66,6 @@ def to_disk(row: Conversation, *, legacy: bool = False) -> dict:
         result['source'] = row['source']
     if 'meta' in row:
         result['meta'] = row['meta']
+    if 'reference_answer' in row:
+        result['reference_answer'] = row['reference_answer']
     return result

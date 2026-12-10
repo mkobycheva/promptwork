@@ -1,10 +1,11 @@
 # Reproducible joint pilot
 
 The joint command is python -m promptwork score. Forward now measures mean token
-log-ratios on the full last assistant reply, without candidate softmax. Its numbers
+log-ratios on the explicit reference_answer in the input JSONL, without candidate softmax. Its numbers
 are intentionally different from historical UIG. Hindsight keeps its formula and
 fixed template, with the shared full-response skip policy. Existing results stay
-unchanged on disk. The final reply is a reference proxy, not verified truth.
+unchanged on disk. Missing references skip Forward; the last reply is not used
+as a fallback. Reference answers are experimental targets, not verified truth.
 
 Install `.[data,analysis,neural]` from the root pyproject. One-time model caching
 is explicit; neither scoring nor summary commands download anything:

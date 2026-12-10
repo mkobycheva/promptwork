@@ -34,6 +34,23 @@ def test_reader_validation_filters_and_limit(tmp_path):
         list(read_jsonl(path))
 
 
+
+def test_reference_and_contribution_round_trip(tmp_path):
+    from promptwork.loaders.schema import to_disk
+    row={'conversation_hash':'annotated','language':'English','reference_answer':'Independent answer',
+         'turns':[{'role':'user','content':'question','labels':{'contribution':False,'intent':'original'}}]}
+    path=write_jsonl(tmp_path/'annotated.jsonl',[row])
+    loaded=next(read_jsonl(path))
+    assert loaded['reference_answer']=='Independent answer'
+    assert loaded['turns']==row['turns']
+    assert to_disk(loaded)['reference_answer']==row['reference_answer']
+    for value in (None, '', '  ', 12):
+        write_jsonl(path,[{**row,'reference_answer':value}])
+        with pytest.raises(ValueError,match='reference_answer'):list(read_jsonl(path))
+    row['turns'][0]['labels']['contribution']='false'
+    write_jsonl(path,[row])
+    with pytest.raises(ValueError,match='contribution'):list(read_jsonl(path))
+
 def test_selection_exact_old_algorithm(tmp_path):
     rows=[{'conversation_hash':f'{i:04}', 'language':['English','French','Chinese'][i%3],
            'turns':[{'role':'user','content':'hello'}]*(i%6+1)} for i in range(150)]

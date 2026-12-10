@@ -164,6 +164,9 @@ def report_data(folder):
                     raise ValueError('User turn numbering differs from the saved dialogue')
             group['messages']=record['turns']
             group['meta']=record.get('meta',{})
+            group['contributions']={str(i):m['labels']['contribution']
+                for i,m in enumerate(record['turns']) if m['role']=='user'
+                and 'contribution' in m.get('labels',{})}
         else:
             group['messages']=[]
             group['meta']={}

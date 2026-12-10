@@ -14,7 +14,7 @@ from promptwork.token_scoring import FakeBackend, HFBackend
 
 
 def write_input(path):
-    rows=[{'conversation_hash':f'c{i:03}','language':'English','source':'fixture',
+    rows=[{'conversation_hash':f'c{i:03}','language':'English','source':'fixture','reference_answer':'AZB',
            'turns':[{'role':r,'content':v} for r,v in
                [('user','question'),('assistant','AZB'),('user','signal'),('assistant','AZB')]]}
           for i in range(12)]
@@ -67,6 +67,9 @@ def test_shared_model_objects_dtype_seed_and_device(monkeypatch):
 
 def test_model_axes_do_not_load_embedding_model(monkeypatch,tmp_path):
     monkeypatch.setattr(pipeline,'real_models',lambda a:(None,FakeBackend(),{'language_model':{'snapshot_path':'synthetic'}}))
+    fixtures=pipeline.load_fixtures()
+    fixtures[0]['reference_answer']='AZB'
+    monkeypatch.setattr(pipeline,'load_fixtures',lambda:fixtures)
     out=tmp_path/'run'
     main(['score','--axes','forward,hindsight','--real','--dtype','float16','--run-dir',str(out)])
     frame=pd.read_csv(out/'turns.csv')
@@ -146,3 +149,30 @@ def test_nonfinite_joint_scores_abort_and_record_conversation(monkeypatch,tmp_pa
     expected=(out/'selected_hashes.txt').read_text().split('\t')[0]
     assert error['type']=='ValueError' and error['conversation_id']==expected
     assert not (out/'turns.csv').exists()
+
+
+def test_embedded_reference_no_fallback_and_labels_survive_snapshot(tmp_path):
+    from promptwork.reporting import report_data
+    from promptwork.loaders import read_jsonl
+    source=tmp_path/'input.jsonl'
+    rows=write_input(source)[:2]
+    rows[0]['turns'][2]['labels']={'contribution':False,'intent':'original'}
+    rows[0]['reference_answer']='AZB'
+    rows[0]['turns'][-1]['content']='Different logged answer'
+    del rows[1]['reference_answer']
+    source.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+    out=tmp_path/'run'
+    main(['score','--axes','information-gain,forward,hindsight','--toy','--input',str(source),
+          '--language','English','--limit','2','--select','all','--run-dir',str(out)])
+    frame=pd.read_csv(out/'turns.csv').set_index(['conversation_id','msg_index'])
+    assert frame.loc[('c000',2),'forward_bits_per_token']>0
+    assert frame.loc[('c001',2),'forward_skip_reason']=='no_reference'
+    assert pd.isna(frame.loc[('c001',2),'forward_bits_per_token'])
+    assert pd.notna(frame.loc[('c001',2),'hindsight_bits_per_token'])
+    snapshot={r['id']:r for r in read_jsonl(out/'selected_dialogues.jsonl')}
+    assert snapshot['c000']['reference_answer']=='AZB'
+    assert snapshot['c000']['turns'][2]['labels']==rows[0]['turns'][2]['labels']
+    source.unlink()
+    groups={g['id']:g for g in report_data(out)['dialogues']}
+    assert groups['c000']['contributions']=={'2':False}
+    assert groups['c001']['contributions']=={}
