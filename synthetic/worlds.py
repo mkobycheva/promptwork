@@ -31,7 +31,7 @@ def make_worlds(V, fmt, time_value, date_value):
     def num(x, unit=""):
         return V(f"{fmt(x)}{' ' + unit if unit else ''}", x, "number")
 
-    def cans(c):  # text value, so "2 cans" is not confused with the "2" in "m2"
+    def cans(c):
         t = f"{c} {'can' if c == 1 else 'cans'}"
         return V(t, t, "text")
 
@@ -41,7 +41,6 @@ def make_worlds(V, fmt, time_value, date_value):
     def fact(s, p, value):
         return {"s": s, "p": p, "o": value["text"], "v": value}
 
-    # ---------------------------------------------------------------- 1. hotel booking
     def w_hotel(rng):
         hotel = f"Hotel {rng.choice(PLACE)}"
         n, g = rng.randint(2, 6), rng.randint(2, 4)
@@ -65,7 +64,6 @@ def make_worlds(V, fmt, time_value, date_value):
                                 hint_value=f[2]["v"], error=money(n * (price + g * bf)),
                                 must_mention=[f[0]["v"], f[1]["v"], f[3]["v"], f[4]["v"]]))
 
-    # ---------------------------------------------------------------- 2. parcel shipping
     def w_shipping(rng):
         carrier = f"{rng.choice(PLACE)} Post"
         t = sorted(rng.sample([6.5, 8, 9.9, 12, 14.5, 18, 22], 3))
@@ -88,7 +86,6 @@ def make_worlds(V, fmt, time_value, date_value):
                                 hint=f"they need express delivery, which adds {express}%", hint_value=f[3]["v"],
                                 error=money(tier), must_mention=[x["v"] for x in f[:3]] + [f[4]["v"]]))
 
-    # ---------------------------------------------------------------- 3. library fine
     def w_library(rng):
         lib = f"{rng.choice(PLACE)} Library"
         loan_new, loan_std = 7, rng.choice([21, 28])
@@ -116,7 +113,6 @@ def make_worlds(V, fmt, time_value, date_value):
                                 must_mention=[f[0]["v"], f[1]["v"], f[2]["v"], f[3]["v"], f[4]["v"]])
                     if late_std != ok else None)
 
-    # ---------------------------------------------------------------- 4. recipe scaling
     def w_recipe(rng):
         dish = rng.choice(["lentil soup", "banana bread", "vegetable curry", "pancakes", "risotto"])
         base, target = rng.choice([4, 6]), rng.choice([3, 5, 9, 10])
@@ -134,7 +130,6 @@ def make_worlds(V, fmt, time_value, date_value):
                     avoid=[base, target, amount], facts=f, must_mention=[x["v"] for x in f],
                     answer={"type": "unit", "unit": r"g\b|grams?", "exclude": [amount]})
 
-    # ---------------------------------------------------------------- 5. course grade
     def w_grade(rng):
         course = f"{rng.choice(['Statistics', 'Microeconomics', 'Organic Chemistry', 'Linear Algebra', 'Art History'])} {rng.randint(101, 299)}"
         wts = rng.choice([(20, 30, 50), (30, 30, 40), (25, 25, 50), (10, 40, 50)])
@@ -158,7 +153,6 @@ def make_worlds(V, fmt, time_value, date_value):
                                 hint_value=f[2]["v"], error=num(round(mean, 2)), must_mention=[x["v"] for x in f[3:]])
                     if abs(ok - mean) > 0.05 else None)
 
-    # ---------------------------------------------------------------- 6. expense approval (answer: a person)
     def w_approval(rng):
         company = f"{rng.choice(PLACE)} {rng.choice(['Analytics', 'Robotics', 'Foods', 'Studio', 'Logistics'])}"
         people = rng.sample([name(rng) for _ in range(8)], 3)
@@ -179,10 +173,9 @@ def make_worlds(V, fmt, time_value, date_value):
                     key=f"{company}{people}{amount}", world=["Company", "Role", "Person", "ApprovalRule", "Expense"],
                     request=f"who has to approve a ${amount} expense at {company}: {rule}",
                     ignored="the approval limits", correct=pv[ok], errors=[pv[p] for p in people if p != ok],
-                    avoid=[], facts=f, must_mention=[money(amount), pv[lead], pv[head], pv[cfo], money(l1), money(l2)],   # the limits too, or the chatbot can only guess
+                    avoid=[], facts=f, must_mention=[money(amount), pv[lead], pv[head], pv[cfo], money(l1), money(l2)],
                     answer={"type": "choice"})
 
-    # ---------------------------------------------------------------- 7. train connection
     def w_train(rng):
         a, b = rng.sample(["Ostrava", "Linz", "Tartu", "Ghent", "Malmo", "Lviv", "Porto", "Bergen"], 2)
         meet_h, meet_m = rng.choice([10, 11, 13, 15]), rng.choice([0, 30])
@@ -205,7 +198,6 @@ def make_worlds(V, fmt, time_value, date_value):
                     request=(f"the latest train from {a} to {b} that gets them to a {hm(meet)} meeting: trains leave at {dl}, "
                              f"the ride takes {dur} minutes and the walk from the station takes {walk} minutes"),
                     ignored="the walk from the station", correct=time_value(hm(ok)),
-                    # every other departure is a possible wrong answer; the reply's answer is the last departure it names
                     errors=[time_value(hm(x)) for x in dict.fromkeys([no_walk] + deps) if x != ok],
                     avoid=[], facts=f, must_mention=[x["v"] for x in f],
                     answer={"type": "choice"},
@@ -215,7 +207,6 @@ def make_worlds(V, fmt, time_value, date_value):
                                 error=time_value(hm(no_walk)), must_mention=[f[0]["v"], f[2]["v"]] + [x["v"] for x in f[3:]])
                     if no_walk != ok else None)
 
-    # ---------------------------------------------------------------- 8. tiered electricity bill
     def w_energy(rng):
         utility = f"{rng.choice(PLACE)} Energy"
         a, b = rng.choice([0.18, 0.21, 0.24]), rng.choice([0.29, 0.32, 0.35])
@@ -234,7 +225,6 @@ def make_worlds(V, fmt, time_value, date_value):
                                 hint=f"there is also a fixed monthly fee of ${fmt(fee)}", hint_value=f[2]["v"],
                                 error=money(a * 100 + b * (u - 100)), must_mention=[f[0]["v"], f[1]["v"], f[3]["v"]]))
 
-    # ---------------------------------------------------------------- 9. painting a room
     def w_paint(rng):
         l, w, h = rng.choice([3.5, 4, 4.5, 5]), rng.choice([3, 3.2, 3.6, 4]), rng.choice([2.5, 2.6, 2.7])
         window = rng.choice([2.4, 3, 3.6])

@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
-# Full run on a GPU node: start both models, simulate the dialogues, export RDF, stop the models.
-# Usage (interactive GPU node):  bash cluster/run.sh
-#        (batch job):            sbatch cluster/job.sbatch   (calls this script)
-# Any extra arguments are passed to simulate.py, e.g.:  bash cluster/run.sh --n 20 --families date,hotel
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source cluster/config.env
 source "$VENV_DIR/bin/activate"
 mkdir -p logs "$OUT_DIR"
 
-trap 'bash cluster/serve.sh stop' EXIT      # always stop the servers, also on errors / scancel
+trap 'bash cluster/serve.sh stop' EXIT
 bash cluster/serve.sh
 
 python3 synthetic/simulate.py \
@@ -23,7 +19,6 @@ python3 synthetic/simulate.py \
     --user-wrong-share "${USER_WRONG_PLAN:-0.4}" \
     --seed "$SEED" --out-dir "$OUT_DIR" "$@" | tee "logs/simulate_$(date +%Y%m%d_%H%M%S).log"
 
-# balanced subset of N_DIALOGUES from everything generated, then its knowledge graph
 latest=$(ls -t "$OUT_DIR"/simulated_*.jsonl | grep -v balanced | head -n 1)
 balanced="${latest%.jsonl}_balanced.jsonl"
 python3 synthetic/balance.py "$latest" --n "$N_DIALOGUES" --out "$balanced" | tee "logs/balance_$(date +%Y%m%d_%H%M%S).log"

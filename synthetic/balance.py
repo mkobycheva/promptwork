@@ -32,7 +32,7 @@ def dims(r):
     else:
         result = "not fixed in the end"
     return {
-        "result": result,                                            # how the dialogue ends
+        "result": result,
         "new_info": "-" if not cs else ("user gave new info" if any(c["type"] == "added_context" for c in cs)
                                         else "no new info"),
         "correction": m.get("followup_type", "none"),
@@ -73,7 +73,7 @@ def select(records, n, args):
     while pool and len(chosen) < n:
         size = len(chosen) + 1
 
-        def score(r):  # how far over its targets the subset would go by adding r
+        def score(r):
             d = dims(r)
             return sum(max(0.0, (counts[k][d[k]] + 1) / size - t[k][d[k]]) ** 2 + (counts[k][d[k]] + 1) / size
                        / max(t[k][d[k]], 1e-6) * 1e-3 for k in t)

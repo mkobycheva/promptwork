@@ -162,7 +162,6 @@ function load(records, name) {
   toast(`Loaded ${fresh.length} dialogue${fresh.length === 1 ? "" : "s"}${records.length > fresh.length ? ` (${records.length - fresh.length} duplicates skipped)` : ""}`);
 }
 
-// ---------- filters
 const F = { fFamily: ["Family", r => m(r).family || r.source],
             fType:   ["Follow-up", r => m(r).followup_type],
             fValid:  ["User right / wrong", r => typeof m(r).followup_valid !== "boolean" ? undefined : (m(r).followup_valid ? "user right" : "user wrong")],
@@ -185,13 +184,11 @@ function applyFilters() {
   if (cur >= view.length) cur = Math.max(0, view.length - 1);
 }
 
-// ---------- highlighting of planted values
 function patterns(r) {
   const md = m(r), out = [];
   const add = (text, cls) => {
     if (!text) return;
     const t = String(text).trim(); out.push([t, cls]);
-    // a single number with a currency or unit ("$129.6", "11.36 litres"): also mark the bare number
     const num = t.match(/^\$?\s*(-?\d[\d.,]*)\s*(?:[%°a-zA-Z]+\s*){0,2}$/);
     if (num && num[1] !== t && !/\d{2}[.:]\d{2}/.test(t)) {
       out.push([num[1], cls]);
@@ -265,7 +262,6 @@ function facts(r) {
   return rows.length ? `<div class="facts">${rows.map(([k, v, w]) => `<div${w ? ' class="wide"' : ""}><small>${k}</small><span class="v">${v}</span></div>`).join("")}</div>` : "";
 }
 
-// ---------- render
 function renderList() {
   $("#list").innerHTML = view.map((r, i) => {
     const s = status(r), md = m(r);
@@ -330,7 +326,6 @@ function setStatus(s) {
   renderStats(); renderList(); renderMain();
 }
 
-// ---------- export
 function exportText() {
   return data.filter(r => status(r) === "approved").map(r => {
     const rv = review[id(r)] || {};
@@ -341,7 +336,7 @@ $("#exportBtn").onclick = async () => {
   const text = exportText();
   if (!text) return toast("Approve some dialogues first");
   const n = text.split("\n").length;
-  try {                                  // a download works when the page is opened as a local file
+  try {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text + "\n"], { type: "application/jsonl" }));
     a.download = (source && source !== "sample" ? source.replace(/\.jsonl?$/, "") : "synthetic") + "_reviewed.jsonl";
@@ -351,7 +346,6 @@ $("#exportBtn").onclick = async () => {
   catch (e) { toast(`${n} approved dialogues downloaded`); }
 };
 
-// ---------- events
 const readFiles = files => [...files].forEach(f => f.text().then(t => load(parse(t), f.name)));
 $("#openBtn").onclick = () => $("#file").click();
 $("#file").onchange = e => { readFiles(e.target.files); e.target.value = ""; };

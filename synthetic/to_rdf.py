@@ -121,7 +121,6 @@ def dialogue_triples(r, keep_text):
     for cls in m.get("world") or []:
         add(dn, "pw:worldClass", lit(cls))
 
-    # facts of the mini-world
     facts = m.get("facts") or []
     first_subject = facts[0]["s"] if facts else None
     typed = set()
@@ -133,14 +132,13 @@ def dialogue_triples(r, keep_text):
             add(en, "a", entity_class(f["s"], m.get("family"), first_subject))
             add(en, "rdfs:label", lit(f["s"]))
             typed.add(en)
-        add(en, prop, lit(f["o"]))                       # the fact as a plain triple
-        add(dn, "pw:hasFact", fn)                        # ... and as a node turns can point to
+        add(en, prop, lit(f["o"]))
+        add(dn, "pw:hasFact", fn)
         add(fn, "a", "pw:Fact")
         add(fn, "rdf:subject", en)
         add(fn, "rdf:predicate", prop)
         add(fn, "rdf:object", lit(f["o"]))
 
-    # turns
     for i, t in enumerate(r.get("turns", [])):
         tn = node(r["conversation_hash"], "turn", i + 1)
         lab = t.get("labels") or {}

@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
-# One-time setup: Python environment with vLLM (run on a node with internet, e.g. the login node).
-# Usage: bash cluster/setup_env.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source cluster/config.env
 
-# If your cluster uses modules, load Python/CUDA first, for example:
-#   module load python/3.11 cuda/12.1
 PY="${PYTHON:-python3}"
 "$PY" -c 'import sys; assert sys.version_info >= (3, 9), "need Python 3.9+"'
 
@@ -27,7 +23,6 @@ print("vllm", vllm.__version__, "| torch", torch.__version__, "cuda", torch.vers
 assert torch.version.cuda, "torch has no CUDA (CPU-only build) - see the ARM note above"
 EOF
 
-# Optional: download the weights now (login node), so the GPU job does not spend time on it.
 if [ "${1:-}" = "--download" ]; then
   python - <<EOF
 from huggingface_hub import snapshot_download

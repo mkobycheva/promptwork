@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 10-second check that the scripts work on this machine (no GPU, no model: the "fake" backend).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 synthetic/simulate.py --base data/wildfeedback_selected.jsonl --n 6 --variants 2 --workers 3 \

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Start the two vLLM servers (user model + chatbot) in the background and wait until both answer.
-# Used by run.sh; can also be run alone:  bash cluster/serve.sh   (stop with: bash cluster/serve.sh stop)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source cluster/config.env
@@ -26,7 +24,6 @@ start() {  # name model gpus tp port maxlen mem_util extra_args
   echo $! > "logs/vllm_$name.pid"
 }
 
-
 wait_ready() {  # name port pidfile
   local name=$1 port=$2 pid
   pid=$(cat "logs/vllm_$name.pid")
@@ -45,7 +42,6 @@ USER_MEM="${USER_MEM_UTIL:-$GPU_MEM_UTIL}"
 ASSISTANT_MEM="${ASSISTANT_MEM_UTIL:-$GPU_MEM_UTIL}"
 start user "$USER_MODEL" "$USER_GPUS" "$USER_TP" "$USER_PORT" "$USER_MAX_LEN" "$USER_MEM" "${USER_EXTRA_ARGS:-}"
 if [ "$USER_GPUS" = "$ASSISTANT_GPUS" ]; then
-  # Same GPU: start one after the other, so each server measures the memory left correctly.
   wait_ready user "$USER_PORT"
   start assistant "$ASSISTANT_MODEL" "$ASSISTANT_GPUS" "$ASSISTANT_TP" "$ASSISTANT_PORT" "$ASSISTANT_MAX_LEN" "$ASSISTANT_MEM" "${ASSISTANT_EXTRA_ARGS:-}"
   wait_ready assistant "$ASSISTANT_PORT"

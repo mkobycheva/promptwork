@@ -67,7 +67,6 @@ def make_instructions(V):
             sc["hidden"] = hidden
         return sc
 
-    # 1. cover letter with a word limit -------------------------------------------------------
     def i_cover_letter(rng):
         role, company, limit = rng.choice(ROLES), rng.choice(COMPANIES), rng.choice([120, 150, 180])
         lim = V(f"{limit} words", limit, "number")
@@ -84,7 +83,6 @@ def make_instructions(V):
                          "because of the job portal", hint_value=lim, error=V("too long", "too long", "text"),
                          must_mention=[lit(company)]))
 
-    # 2. exactly N items ------------------------------------------------------------------------
     def i_list_n(rng):
         n = rng.choice([5, 6, 7, 8])
         topic = rng.choice(TOPICS)
@@ -101,7 +99,6 @@ def make_instructions(V):
                     dict(request=f"some {thing} (the number is not mentioned yet)", hint=f"they need exactly {n} of them, no more",
                          hint_value=nv, error=V("wrong count", "wrong count", "text"), must_mention=[]))
 
-    # 3. comparison table with given columns -------------------------------------------------------
     def i_table(rng):
         items, cols = rng.choice([
             (["Python", "Go", "Rust"], ["Language", "Best for", "Learning curve"]),
@@ -130,7 +127,6 @@ def make_instructions(V):
                          hint=f"they need it as a table with the columns {', '.join(cols)}", hint_value=colv, key_words=["table"],
                          error=V("no table", "no table", "text"), must_mention=[lit(items[0]), lit(items[1])]))
 
-    # 4. text without a banned word ---------------------------------------------------------------
     def i_no_word(rng):
         role = rng.choice(ROLES)
         word, stem = rng.choice([("passionate", "passion"), ("innovative", "innovat"), ("dynamic", "dynamic"),
@@ -148,7 +144,6 @@ def make_instructions(V):
                          hint=f"please don't use the word '{word}', recruiters see it everywhere", hint_value=wv,
                          error=V("uses the word", "uses the word", "text"), must_mention=[]))
 
-    # 5. JSON with exact keys ----------------------------------------------------------------------
     def i_json_keys(rng):
         thing, keys = rng.choice([("a fictional book", ["title", "author", "year", "genres"]),
                                   ("a fictional cafe", ["name", "city", "opening_hours", "menu"]),
@@ -175,7 +170,6 @@ def make_instructions(V):
                          hint=f"it must have exactly the keys {', '.join(keys)}", hint_value=kv,
                          error=V("other keys", "other keys", "text"), must_mention=[]))
 
-    # 6. fix typos, but only list the corrections (from a real WildFeedback complaint) -------------------
     TYPO_SENTENCES = [("recieve", "receive", "Volunteers will {} gloves at the gate."),
                       ("definately", "definitely", "We will {} need more watering cans."),
                       ("seperate", "separate", "Please keep compost in a {} bin."),
@@ -211,7 +205,6 @@ def make_instructions(V):
                          hint_value=V("changes", "changes", "text"), error=V("rewrote", "rewrote", "text"),
                          must_mention=[lit(w) for w in wrong]))
 
-    # 7. summary in exactly N bullet points ---------------------------------------------------------
     def i_bullets(rng):
         n = rng.choice([2, 3, 4])
         town = rng.choice(["Kestrel Bay", "Linden Falls", "Saltmarsh", "Northgate"])
@@ -231,7 +224,6 @@ def make_instructions(V):
                          hint=f"it should be exactly {n} bullet points", hint_value=nv,
                          error=V("other format", "other format", "text"), must_mention=[lit(town)]))
 
-    # 8. post with a character limit and a hashtag ----------------------------------------------------
     def i_post(rng):
         limit = rng.choice([150, 200, 240])
         event, tag = rng.choice([("a free repair cafe this Saturday", "#RepairCafe"),

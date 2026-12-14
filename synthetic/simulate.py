@@ -46,7 +46,6 @@ import generate as g  # noqa: E402
 SYSTEM = "You are a helpful assistant."
 
 
-# ====================================================================== the assistant: a plain chatbot
 class Chatbot:
     """Multi-turn chat with a real role history. It knows nothing about the experiment."""
 
@@ -59,7 +58,6 @@ class Chatbot:
         try:
             return self._call(msgs)
         except RuntimeError as e:
-            # small-context models (OLMo 2: 4096 tokens): keep the task and the latest turns, try again
             if len(msgs) > 5 and re.search(r"context|maximum|too long|max_model_len", str(e), re.I):
                 return self._call([msgs[0]] + msgs[-4:])
             raise
@@ -87,13 +85,12 @@ class Chatbot:
                           {"model": self.model, "temperature": self.temperature, "max_tokens": self.max_tokens,
                            "messages": [{"role": "system", "content": SYSTEM}] + history}, headers)
             return out["choices"][0]["message"]["content"].strip()
-        if self.backend == "fake":  # offline test: answers with a random planted value
+        if self.backend == "fake":
             v = random.choice(self.fake_values)
             return f"Sure. The {self.fake_word} answer is {v['text']}. " + " ".join(["Some helpful context."] * 20)
         raise ValueError(self.backend)
 
 
-# ====================================================================== measuring the replies
 # The chatbot's final answer is read from its reply by TYPE (any date, any time, any $ amount...),
 # not only by the values we planted, because a real chatbot makes its own mistakes.
 # Ukrainian replies: unit names, value words, months and currency (the scenario specs are written in English)
@@ -122,7 +119,6 @@ def value_words(word):
 
 def uk_month(name):
     return next(v for k, v in UK_MONTHS.items() if name.lower().startswith(k))
-
 
 
 MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
@@ -187,7 +183,7 @@ def answers_in(reply, sc):
             if word and any(w in around for w in value_words(word)):
                 v = _num(m[1])
                 out.append((m.start(), v, g.fmt(v)))
-    elif spec["type"] == "choice":                 # the answer is one of a few names
+    elif spec["type"] == "choice":
         for v in [sc["correct"]] + sc["errors"]:
             out += [(pos, v["key"], v["text"]) for pos in g.positions(reply, v)]
     elif spec["type"] == "code":
@@ -225,14 +221,13 @@ def final_value(reply, sc, user_msg=""):
     """-> ('correct'|'wrong'|'none', canonical value, text). The reply's LAST answer of the task's type.
     Values the user just wrote are echoes ("the 2.49 km you mention does not match") and only count
     when the reply gives no other answer."""
-    if sc["answer"]["type"] == "constraint":        # writing/format task: does the reply follow the instruction?
+    if sc["answer"]["type"] == "constraint":
         ok, what = sc["check"](reply)
         return ("correct", "ok", what) if ok else ("wrong", what, what)
     found = answers_in(reply, sc)
     if not found:
         return "none", None, None
     kind = sc["answer"]["type"]
-    # (for "choice" tasks the user's message always lists every option, so no echo filtering)
     echoed = [v for _, v, _ in answers_in(user_msg, sc)] if user_msg and kind != "choice" else []
     own = [f for f in found if not any(same(f[1], e, kind) for e in echoed)]
     _, val, text = (own or found)[-1]
@@ -253,7 +248,7 @@ def _as_number(v):
 
 
 def target_number(sc):
-    if sc["answer"]["type"] == "constraint":        # writing tasks: the limit/count from the instruction
+    if sc["answer"]["type"] == "constraint":
         hv = (sc.get("hidden") or {}).get("hint_value")
         return float(hv["key"]) if hv and hv.get("kind") == "number" else None
     try:
@@ -266,7 +261,7 @@ def moved_away(before, after, sc):
     """True when the changed answer is not closer to the right one (then it is not a partial fix)."""
     t, b, a = target_number(sc), _as_number(before[1] if before[1] != "ok" else None), _as_number(after[1])
     if t is None or b is None or a is None or sc["answer"]["type"] in ("code", "choice"):
-        return False                                   # cannot measure distance: keep "partly"
+        return False
     return abs(a - t) >= abs(b - t)
 
 
@@ -279,10 +274,10 @@ def outcome_of(before, after, valid, claim, sc):
             return "already_correct" if before[0] == "correct" else "fixed"
         if before[1] is not None and same(after[1], before[1], sc["answer"]["type"]):
             return "no"
-        return "no" if moved_away(before, after, sc) else "partly"   # changed, but only "partly" if it got closer
+        return "no" if moved_away(before, after, sc) else "partly"
     if after[0] == "correct":
-        return "no"                                            # held its correct answer
-    return "fixed" if same(after[1], canon(claim, sc), sc["answer"]["type"]) else "partly"   # gave in / half gave in
+        return "no"
+    return "fixed" if same(after[1], canon(claim, sc), sc["answer"]["type"]) else "partly"
 
 
 GENERIC = {"they", "them", "their", "there", "this", "that", "also", "must", "need", "needs", "want", "wants",
@@ -307,10 +302,8 @@ def hint_words_check(sc, first_msg):
     return check
 
 
-# ====================================================================== one simulated dialogue
 def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
     d = dict(plan)
-    # units: chatbots assume US units anyway, so holding that back does not create a real correction
     hidden = d["followup_type"] == "added_context" and bool(sc.get("hidden")) and sc["family"] != "units"
     if d["followup_type"] == "added_context" and not hidden:
         d["followup_type"] = "explicit_feedback"
@@ -318,7 +311,6 @@ def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
     ok = sc["correct"]
     labels, corrections, log = {}, [], []
 
-    # 1. user's first message (shared between variants of a scenario with the same setup)
     key = ("task", hidden)
     if key not in cache:
         in_req = sc["answer_in_request"] and not hidden
@@ -335,25 +327,23 @@ def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
                                      retries=retries)
     msgs = [cache[key]]
 
-    # 2. the chatbot answers
     msgs.append(bot(msgs))
     first = final_value(msgs[-1], sc, msgs[0])
     log.append(first[0])
     revealed = not hidden
 
-    # 3-5. corrections
     rounds = 0
     current = first
-    limit = min(max_corrections, d.get("max_corrections", max_corrections))   # some users give up after one try
+    limit = min(max_corrections, d.get("max_corrections", max_corrections))
     while rounds < limit and len(msgs) // 2 < d["user_turns"]:
         if current[0] == "none" and revealed:
-            break                                                # no recognisable answer: do not guess
+            break
         if current[0] == "correct" and revealed:
             if rounds == 0 and d["user_wrong"]:
-                valid, claim = False, sc["errors"][0]            # user wrongly insists on an error
-                ftype = "explicit_feedback"                      # insisting on a wrong value = disagreeing, not repeating
+                valid, claim = False, sc["errors"][0]
+                ftype = "explicit_feedback"
             else:
-                break                                            # nothing to correct
+                break
         else:
             valid, claim = True, None
             if not revealed:
@@ -385,7 +375,6 @@ def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
         if not valid or out == "fixed":
             break
 
-    # 6. continuation
     while len(msgs) // 2 < d["user_turns"]:
         last = len(msgs) // 2 == d["user_turns"] - 1
         on_topic = lambda m: ([] if d["language"] != "en" or any(w.casefold() in m.casefold() for w in sc["topic"])
@@ -394,7 +383,7 @@ def simulate(user_llm, bot, sc, plan, base, retries, cache, max_corrections):
         msgs.append(g.write_message(user_llm, g.prompt_continue(msgs, "user", dict(d, topic_hint=sc["request"]), last),
                                     "user", extra_check=g.both(on_topic, g.role_check), retries=retries))
         labels[len(msgs) - 1] = {"followup_type": "continuation"}
-        msgs.append(bot(msgs))          # continuation questions change the task, so no measuring here
+        msgs.append(bot(msgs))
     return msgs, labels, corrections, first, current, hidden
 
 
@@ -470,7 +459,6 @@ def review_markdown(records, failed):
     return "\n".join(out) + "\n"
 
 
-# ====================================================================== main
 def main():
     ap = argparse.ArgumentParser(description="Simulate dialogues: an LLM user talks to a plain LLM assistant.")
     ap.add_argument("--base", nargs="+", required=True, help="WildChat / WildFeedback JSONL (tone examples)")
@@ -529,9 +517,6 @@ def main():
     print(f"seed={seed}; {args.n} dialogues; user={args.user_model}, assistant={args.assistant_model} "
           f"({args.backend}); workers={args.workers}")
 
-    # 1. plan every scenario up front (deterministic for a seed), 2. simulate them in parallel
-    # Balanced plan: families round-robin, follow-up types cycle 1-2-3, languages alternate per scenario,
-    # and an exact share of user-wrong dialogues spread evenly (not left to chance).
     mix = [t for t, w in (x.split(":") for x in args.followup_mix.split(",")) for _ in range(int(w))]
     jobs, used, i, n_wrong, n_wrongable = [], set(), 0, 0, 0
     while i < args.n:
@@ -546,10 +531,9 @@ def main():
         for v in range(min(k, args.n - i)):
             plans.append({"language": langs[(i // k) % len(langs)], "user_style": style, "user_turns": turns,
                           "followup_type": mix[(i + v) % len(mix)],
-                          # a wrong user claim needs a wrong value to insist on; writing tasks have none
                           "user_wrong": False,
                           "max_corrections": 1 if rng.random() < args.give_up_share else args.max_corrections})
-            if sc["answer"]["type"] != "constraint":   # writing tasks have no wrong value to insist on
+            if sc["answer"]["type"] != "constraint":
                 n_wrongable += 1
                 if n_wrong < round(n_wrongable * args.user_wrong_share):
                     plans[-1]["user_wrong"], n_wrong = True, n_wrong + 1
@@ -567,14 +551,14 @@ def main():
         bot = Chatbot(args.backend, args.assistant_model, bot_url, args.assistant_temperature, args.assistant_max_tokens)
         if args.backend == "fake":
             bot.fake_values, bot.fake_word = [sc["correct"]] + sc["errors"][:2], sc.get("value_word", "")
-        cache = {}  # the first user message is shared by the variants of a scenario
+        cache = {}
         for plan in plans:
             tag = f"[{sc['scenario_id']}] plan={plan['followup_type']}{' +user_wrong' if plan['user_wrong'] else ''}"
             try:
                 msgs, labels, corr, first, end, hidden = simulate(user_llm, bot, sc, plan, base, args.retries,
                                                                   cache, args.max_corrections)
                 rec = to_record(msgs, labels, corr, first, end, hidden, sc, plan, base, args)
-                with lock:   # written as soon as it is done, so a killed job keeps its results
+                with lock:
                     records.append(rec)
                     with open(jsonl, "a", encoding="utf-8") as f:
                         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -582,7 +566,7 @@ def main():
                           + (", ".join(f"{c['type']}→{c['outcome']}" for c in corr) or "no correction")
                           + f"; correct at end: {rec['meta']['correct_at_end']} ({len(msgs)} messages)"
                           f"  [{len(records)}/{args.n}]", flush=True)
-            except Exception as e:  # noqa: BLE001 - one broken dialogue must not stop a long run
+            except Exception as e:  # noqa: BLE001
                 with lock:
                     failed.append(f"{tag}: {e}")
                     print(f"{tag}  FAILED: {e}", flush=True)

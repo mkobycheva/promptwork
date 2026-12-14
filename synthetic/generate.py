@@ -65,7 +65,6 @@ CONTINUATIONS = [
 ]
 
 
-# ====================================================================== LLM backends
 def _post(url, body, headers, timeout=600):
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", **headers})
@@ -126,7 +125,6 @@ def parse_json(text):
     return obj
 
 
-# ====================================================================== values and checks
 def fmt(x):
     """Plain number: 2400, 16.09 (no thousand separators)."""
     x = round(x, 2)
@@ -220,7 +218,6 @@ def contains(msg, v):
     return norm(v["key"]) in norm(msg) or bool(positions(msg, v))
 
 
-# ====================================================================== scenario families
 # Each family returns:
 #   request   - what the user asks (full information)
 #   correct   - the correct value; errors - typical wrong values, errors[0] = "ignored part of the request"
@@ -377,10 +374,8 @@ def fam_code(rng):
 
 
 FAMILIES = [fam_units, fam_order, fam_date, fam_schedule, fam_setting, fam_code]
-# synthetic mini-ontologies (hotel, shipping, library, recipe, grade, approval, train, energy, paint)
 from worlds import make_worlds  # noqa: E402
 FAMILIES += make_worlds(V, fmt, time_value, date_value)
-# writing / format tasks with checkable constraints (simulate.py only: a real chatbot answers, code checks)
 from instructions import make_instructions  # noqa: E402
 FAMILIES += make_instructions(V)
 FAMILY_NAMES = [f.__name__[4:] for f in FAMILIES]
@@ -398,7 +393,6 @@ def pick_families(spec, planned=False):
     return fams
 
 
-# ---------------------------------------------------------------- real follow-ups as style examples
 EXAMPLES = {}
 REASON_TO_TYPES = {"Factual_Error": ["explicit_feedback"], "Revision": ["explicit_feedback"],
                    "Negative_Feedback": ["explicit_feedback", "repeated_request"],
@@ -505,7 +499,6 @@ def roles_of(sc, d):
     return first, claim, target
 
 
-# ====================================================================== base conversations (style only)
 def load_base(paths):
     rows = []
     for p in paths:
@@ -520,7 +513,6 @@ def load_base(paths):
     return rows
 
 
-# ====================================================================== message prompts
 HEADER = """You write ONE message of a realistic chat between a user and an AI assistant.
 Language: {lang}. Write natively in this language. The assistant has no name and the user does not
 address it by name. Output ONLY the message text: no quotes, no role name, no notes."""
@@ -713,7 +705,6 @@ def followup_check(sc, d, msgs, claim):
     return check
 
 
-# ====================================================================== dialogue assembly
 def build_dialogues(llm, sc, variants, base, retries, cache):
     """Generate all variants of one scenario. Messages 1-2 are shared when the setup is the same."""
     ok = sc["correct"]
@@ -750,7 +741,6 @@ def build_dialogues(llm, sc, variants, base, retries, cache):
             for k in range(d["user_turns"] - 2):
                 last = k == d["user_turns"] - 3
                 msgs.append(write_message(llm, prompt_continue(msgs, "user", d, last), "user", retries=retries))
-                # later replies must not quietly switch to another planted value (that would change the outcome)
                 msgs.append(write_message(llm, prompt_continue(msgs, "assistant", d, last), "assistant",
                                           extra_check=final_value_check(target, principal), earlier=msgs[1::2],
                                           min_words=L["cont"][0], retries=retries))
@@ -810,7 +800,6 @@ def to_record(msgs, sc, d, base, args, values):
                      "reviewed": False}}
 
 
-# ====================================================================== design
 def plan_all(args, rng):
     k = max(1, min(args.variants, 6))
     n_scen = math.ceil(args.n / k)
@@ -843,7 +832,6 @@ def plan_all(args, rng):
     return plans
 
 
-# ====================================================================== review file
 def review_markdown(records, failed):
     out = ["# Synthetic dialogues: review", "",
            "Values were computed by code and checked in every message. Check that the text is natural "
@@ -865,7 +853,6 @@ def review_markdown(records, failed):
     return "\n".join(out) + "\n"
 
 
-# ====================================================================== fake backend (tests)
 def fake_response(prompt):
     m = re.findall(r"must contain (?:exactly this value: |a short Python code block that includes exactly this code: )(.+)", prompt)
     val = m[-1].split(" (write the number")[0] if m else ""
@@ -887,7 +874,6 @@ def fake_response(prompt):
     return f"here is the font answer {val} timeout batch size temperature limit target font {filler} {random.random():.3f}".strip()
 
 
-# ====================================================================== main
 def main():
     ap = argparse.ArgumentParser(description="Generate synthetic test dialogues with code-checked answers.")
     ap.add_argument("--base", nargs="+", required=True, help="WildChat / WildFeedback JSONL (style examples)")
@@ -928,7 +914,7 @@ def main():
             while sc["scenario_id"] in used:
                 sc = make_scenario(fam, rng)
             used.add(sc["scenario_id"])
-            if not sc.get("hidden"):  # this family has no "missing information" version
+            if not sc.get("hidden"):
                 for d in variants:
                     if d["followup_type"] == "added_context":
                         d["followup_type"] = "explicit_feedback" if all(

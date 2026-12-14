@@ -10,10 +10,6 @@
 ##SBATCH --account=your_project
 ##SBATCH --constraint=a100_80gb
 
-# Submit from the project folder:  sbatch cluster/job.sbatch
-# Watch:                            tail -f logs/slurm_<jobid>.out
-# If your cluster uses modules, load them here, for example:
-#   module load cuda/12.1
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 mkdir -p logs
