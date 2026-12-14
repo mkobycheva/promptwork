@@ -24,15 +24,14 @@ def test_explicit_reference_and_original_user_indices():
     assert forward.extract_interactions([c])==[]
 
 
-def test_signed_and_absolute_means_no_candidate_normalization():
+def test_signed_mean_no_candidate_normalization():
     c=conversation()
     backend=FakeBackend()
     items=forward.extract_interactions([c])
     rows=forward.score_interactions(items,backend)
-    assert rows[0]['mean_A']==rows[0]['mean_abs_A']==.25
-    assert rows[0]['mean_A_bits']==pytest.approx(.25/math.log(2))
+    assert rows[0]['bits_per_token']==pytest.approx(.25/math.log(2))
     # Prior signal remains in the second window; adding u2 has no further effect.
-    assert rows[1]['mean_A']==rows[1]['mean_abs_A']==0
+    assert rows[1]['bits_per_token']==0
     p=forward.prepare(items[0],backend.tokenizer)
     assert p.response==backend.tokenizer('AZB</s>')['input_ids']
     np.testing.assert_array_equal(backend.token_logprobs(p.after_prompt,p.response)-
@@ -59,7 +58,7 @@ def test_limits_skip_complete_response_and_model_context():
     backend=FakeBackend()
     item=forward.extract_interactions([conversation()])[0]
     rows=forward.score_interactions([item],backend,max_response_tokens=3)
-    assert rows[0]['skip_reason']=='response_limit' and rows[0]['mean_A'] is None
+    assert rows[0]['skip_reason']=='response_limit' and rows[0]['bits_per_token'] is None
     pair=forward.prepare(item,backend.tokenizer)
     with pytest.raises(SkipScoring,match='model_context_limit'):
         forward.prepare(item,backend.tokenizer,max_sequence_tokens=len(pair.after_prompt)+len(pair.response)-1)

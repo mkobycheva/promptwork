@@ -91,8 +91,7 @@ class Tee:
         self.log.flush()
 
 
-SCORE_COLUMNS = ['information_gain_bits','forward_bits_per_token','forward_abs_bits_per_token',
-                 'hindsight_bits_per_token','hindsight_abs_bits_per_token']
+SCORE_COLUMNS = ['information_gain_bits','forward_bits_per_token','hindsight_bits_per_token']
 TURN_COLUMNS = ['conversation_id','source','language','msg_index','user_turn_no','config',
                 *SCORE_COLUMNS,'forward_skip_reason','hindsight_skip_reason']
 

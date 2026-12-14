@@ -2,8 +2,9 @@
 
 This guide describes the current toolkit. It measures properties of user
 messages in a logged dialogue; it does not update model weights or establish
-whether a message is correct or valuable. `README.md` gives the shortest path
-from a JSONL input to a score table and HTML report.
+whether a message is correct or valuable. `README.md` gives the commands for
+scoring your own JSONL and for using the pinned paper configuration with the
+separately released evaluation dataset.
 
 ## Package and data flow
 
@@ -91,15 +92,15 @@ generate an answer. Vocabulary-level log-softmax converts model logits into
 token log-probabilities; no softmax across candidate answers is used.
 
 Let `l_before,i` and `l_after,i` be the two natural-log token probabilities.
-Both axes output the signed score
+Their difference is `A_i` for Hindsight and `F_i` for Forward in the paper.
+Both axes output one signed score in bits per target token:
 
 ```text
-mean_A_bits = mean_i(l_after,i - l_before,i) / ln(2).
+Hindsight = sum_i A_i / (L * ln(2))
+Forward   = sum_i F_i / (L * ln(2))
 ```
 
-The CSV also retains `mean_abs_A_bits = mean_i(abs(l_after,i - l_before,i)) /
-ln(2)` as a magnitude diagnostic. Neither is a probability of correctness.
-Signed positive values mean the measuring model assigns more support to the
+The score is not a probability of correctness. Positive values mean the measuring model assigns more support to the
 fixed target after the added message; negative values mean less support.
 
 History selection is shared: remove empty messages, take the last `K=5` before
@@ -151,8 +152,8 @@ No score exists without a valid adjacent assistant/follow-up pair.
 
 `turns.csv` contains one row per user turn, with `conversation_id`, `source`,
 `language`, zero-based `msg_index`, one-based `user_turn_no`, `config`, IG bits,
-signed Forward/Hindsight bits per target token, their absolute diagnostics,
-and skip reasons. Missing values are empty, never zero-filled. First user
+signed Forward/Hindsight bits per target token, and skip reasons. Missing
+values are empty, never zero-filled. First user
 turns have only IG. The output directory also contains `run_manifest.json`,
 `run.log`, `selected_hashes.txt`, `selected_dialogues.jsonl`, and available
 plot PNGs. The selected-dialogue file contains full input texts.
@@ -162,7 +163,7 @@ dialogues and writes a standalone `report.html`. It does not load a model or
 make network requests. It displays text, scores, optional contribution labels,
 and descriptive dialogue totals. These totals sum available user-turn scores;
 they are not whole-dialogue likelihoods and depend on the number of scored
-turns. The 3D chart uses IG and absolute influence totals. Missing metrics
+turns. The 3D chart uses IG and signed influence totals. Missing metrics
 remain missing, with partial coverage shown separately.
 
 Real scoring uses only local model snapshots. Pass local paths with `--model`
@@ -175,6 +176,11 @@ accepts only a matching completed run. A changed input or configuration needs
 a new output directory. Numerical results can vary with model revision,
 hardware, dtype, and library versions.
 
-The report and selected-dialogue snapshot contain private text; keep them
-local unless release is authorized. Tests are offline and use fake token scores
-or small fictional fixtures; they do not download or run pretrained models.
+For a reproducibility check, compare `run_manifest.json` from two runs before
+comparing `turns.csv`: verify the input SHA-256, selected dialogue IDs, model
+revisions, library versions, `ig_config`, and `token_policy`. A missing score
+must be interpreted using its skip reason. The pinned parameters in
+`configs/paper_scoring.json` reproduce the paper's scoring setup; exact
+published tables additionally require the matching dataset revision. Tests
+exercise the pipeline offline with fictional fixtures and fake token scores;
+they are a software check, not a replication of pretrained-model results.

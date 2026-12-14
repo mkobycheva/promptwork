@@ -199,16 +199,13 @@ def prepare_pair(tokenizer, before, after, response, *, max_prompt_tokens=2048,
 
 
 def summarize_advantages(base, after) -> dict:
-    """Average over every retained response token, including appended EOS."""
+    """Return the signed mean log-ratio in bits per token, including EOS."""
     base, after = np.asarray(base, dtype=np.float64), np.asarray(after, dtype=np.float64)
     if base.ndim != 1 or base.size == 0 or base.shape != after.shape:
         raise ValueError('Expected equal nonempty one-dimensional log-prob arrays')
     if not np.isfinite(base).all() or not np.isfinite(after).all():
         raise ValueError('Log probabilities must be finite')
-    a = after - base
-    result = {'mean_A': float(a.mean()), 'mean_abs_A': float(np.abs(a).mean())}
-    result.update({key + '_bits': value / math.log(2) for key, value in result.items()})
-    return result
+    return {'bits_per_token': float((after - base).mean() / math.log(2))}
 
 
 def batched_logprobs(backend, prompts, responses, batch_size=4, *, conversation_ids=None):
@@ -261,7 +258,7 @@ def score_changes(interactions, backend, prepare, *, max_prompt_tokens=2048,
     for item in interactions:
         row = {'id':item.id, 'source':item.source, 'language':item.language,
                'msg_index':item.msg_index, 'user_turn_no':item.user_turn_no,
-               **dict.fromkeys(('mean_A','mean_abs_A','mean_A_bits','mean_abs_A_bits')),
+               'bits_per_token':None,
                'skip_reason':None}
         rows.append(row)
         try:

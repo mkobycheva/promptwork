@@ -178,8 +178,7 @@ def run_experiment(args,out_dir,manifest):
                 score=measured[axis].get((c['id'],index))
                 reason=('not_selected' if c['id'] not in judged else 'initial_user_turn' if user_no==1 else
                         'no_reference' if axis=='forward' and forward.reference_answer(c) is None else 'invalid_history')
-                row[axis+'_bits_per_token']=score['mean_A_bits'] if score else None
-                row[axis+'_abs_bits_per_token']=score['mean_abs_A_bits'] if score else None
+                row[axis+'_bits_per_token']=score['bits_per_token'] if score else None
                 row[axis+'_skip_reason']=score['skip_reason'] if score else reason
             rows.append(row)
     write_turns(out_dir,rows)

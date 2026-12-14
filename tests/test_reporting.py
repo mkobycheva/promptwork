@@ -27,8 +27,8 @@ def make_run(folder):
     for user_no,(ig,fw,hs) in enumerate([(2,None,None),(1,.5,-.25),(3,None,.75)],1):
         rows.append({'conversation_id':'invented','source':'fixture','language':'English',
             'msg_index':(user_no-1)*2,'user_turn_no':user_no,'config':'default',
-            'information_gain_bits':ig,'forward_bits_per_token':fw,'forward_abs_bits_per_token':abs(fw) if fw is not None else None,
-            'hindsight_bits_per_token':hs,'hindsight_abs_bits_per_token':abs(hs) if hs is not None else None,
+            'information_gain_bits':ig,'forward_bits_per_token':fw,
+            'hindsight_bits_per_token':hs,
             'forward_skip_reason':'response_limit' if user_no==3 else 'initial_user_turn' if user_no==1 else None})
     write_turns(folder,rows)
     return messages
@@ -45,7 +45,7 @@ def test_report_joins_full_text_metadata_indices_and_partial_sums(tmp_path,capsy
     assert g['totals']['information_gain_bits']=={'sum':6.,'n':3,'expected':3}
     assert g['totals']['forward_bits_per_token']=={'sum':.5,'n':1,'expected':2}
     assert g['totals']['hindsight_bits_per_token']=={'sum':.5,'n':2,'expected':2}
-    assert g['totals']['hindsight_abs_bits_per_token']['sum']==1.
+    assert set(g['totals'])=={'information_gain_bits','forward_bits_per_token','hindsight_bits_per_token'}
     assert g['rows'][2]['forward_bits_per_token'] is None
     (run/'SUMMARY.md').write_text('Historical summary')
     before=(run/'turns.csv').read_bytes()
@@ -86,7 +86,7 @@ def test_report_filters_configs_without_pooling_and_all_missing_stays_none(tmp_p
     run=tmp_path/'run';make_run(run)
     import csv
     with (run/'turns.csv').open() as stream:rows=list(csv.DictReader(stream))
-    alt=[{**r,'config':'alternative','forward_bits_per_token':None,'forward_abs_bits_per_token':None} for r in rows]
+    alt=[{**r,'config':'alternative','forward_bits_per_token':None} for r in rows]
     write_turns(run,[*rows,*alt])
     groups=report_data(run)['dialogues']
     assert len(groups)==2
@@ -102,8 +102,8 @@ def test_report_3d_navigation_and_text_rendering_without_network(tmp_path):
     data['runs'][0]['dialogues'][0]['contributions']={'2':True,'4':False}
     second=json.loads(json.dumps(data['runs'][0]['dialogues'][0]));second['id']='invented-two'
     second['totals']['information_gain_bits']['sum']=10.
-    second['totals']['forward_abs_bits_per_token']['sum']=.8
-    second['totals']['hindsight_abs_bits_per_token']['sum']=1.2
+    second['totals']['forward_bits_per_token']['sum']=-.8
+    second['totals']['hindsight_bits_per_token']['sum']=-1.2
     data['runs'][0]['dialogues'].append(second)
     zero=json.loads(json.dumps(second));zero['id']='invented-zero'
     for total in zero['totals'].values():total['sum']=0.
@@ -142,7 +142,10 @@ assert(elements.detail.textContent.includes('Response exceeds the token limit.')
 assert(!drawn.includes('invented'));
 elements.labels.checked=true;elements.labels.onchange();
 assert(drawn.includes('invented')&&drawn.includes('invented-two'));
-const first=state.points.find(p=>p.g.id==='invented');assert.equal(first.partial,true);assert.equal(first.values[2],1);
+const first=state.points.find(p=>p.g.id==='invented');assert.equal(first.partial,true);assert.equal(first.values[2],0.5);
+const negative=state.points.find(p=>p.g.id==='invented-two');
+assert.deepEqual(negative.values,[10,-0.8,-1.2]);
+assert(drawn.includes('-0.8')&&drawn.includes('-1.2'));
 const zero=state.points.find(p=>p.g.id==='invented-zero');
 assert.equal(zero.x,state.origin[0]);assert.equal(zero.y,state.origin[1]);assert(drawn.includes('0'));
 assert.equal(elements.overview.children.length,2);
@@ -158,10 +161,10 @@ assert.equal(tables[2].children[1].children[2].textContent,'+2');
 assert(tables[2].children[1].children[2].className.includes('up'));
 assert(tables[1].children[1].children[1].className.includes('metric-value'));
 assert.equal(tables[1].children[2].children[2].textContent,'—');
-assert.equal(tables[2].children[4].children[2].textContent,'+1');
+assert.equal(tables[2].children[3].children[2].textContent,'+1');
 
 canvas.onpointermove({clientX:first.x,clientY:first.y});
-assert.equal(elements.tooltip.textContent,'Dialogue ID: invented\nIG = 6\nHindsight = 1\nForward = 0.5');
+assert.equal(elements.tooltip.textContent,'Dialogue ID: invented\nIG = 6\nHindsight = 0.5\nForward = 0.5');
 const other=state.points.find(p=>p.g.id==='invented-two');
 const event={clientX:other.x,clientY:other.y,pointerId:1};
 canvas.onpointerdown(event);canvas.onpointerup(event);assert.equal(state.active.id,'invented-two');assert.equal(elements.detail.scrolled,true);
