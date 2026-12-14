@@ -16,15 +16,16 @@ def test_axis_subsets_share_numeric_turn_schema(tmp_path,axes):
     with (out/'turns.csv').open() as stream:
         reader=csv.DictReader(stream)
         assert {'conversation_id','source','language','msg_index','user_turn_no',
-                'information_gain_bits','forward_bits_per_token','hindsight_abs_bits_per_token'} <= set(reader.fieldnames)
+                'information_gain_bits','forward_bits_per_token','hindsight_bits_per_token'} <= set(reader.fieldnames)
+        assert not any('abs_bits' in name for name in reader.fieldnames)
         rows=list(reader)
     assert rows and all(int(r['user_turn_no'])>=1 and int(r['msg_index'])>=0 for r in rows)
     assert all('user_text' not in row and 'text_prefix' not in row for row in rows)
     if 'information-gain' not in axes:assert all(not row['information_gain_bits'] for row in rows)
     if 'forward' not in axes:assert all(not row['forward_bits_per_token'] for row in rows)
     if 'hindsight' in axes:
-        assert any(row['hindsight_abs_bits_per_token'] for row in rows)
-        assert all(not row['hindsight_abs_bits_per_token'] for row in rows if row['user_turn_no']=='1')
+        assert any(row['hindsight_bits_per_token'] for row in rows)
+        assert all(not row['hindsight_bits_per_token'] for row in rows if row['user_turn_no']=='1')
     manifest=json.loads((out/'run_manifest.json').read_text())
     assert manifest['status']=='completed' and manifest['wall_seconds']>=0
     assert (out/'run.log').is_file()

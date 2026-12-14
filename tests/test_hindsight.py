@@ -81,10 +81,10 @@ def test_identity_without_hindsight_block():
     b = backend.token_logprobs(p.copy(), r.copy())
     assert np.array_equal(b - a, np.zeros(len(r)))
     metrics = summarize_advantages(a, b)
-    assert metrics['mean_A'] == metrics['mean_abs_A'] == 0
+    assert metrics == {'bits_per_token': 0}
 
 
-def test_fake_position_sign_and_two_means():
+def test_fake_position_signed_mean():
     pair = extract_interactions([conversation()])[:1]
     backend = FakeBackend()
     prepared = prepare(pair[0], backend.tokenizer)
@@ -92,12 +92,10 @@ def test_fake_position_sign_and_two_means():
     hind = backend.token_logprobs(prepared.after_prompt, prepared.response)
     assert np.array_equal(hind - base, [0,1,0,0])  # EOS included.
     row = score_interactions(pair, backend)[0]
-    assert row['mean_A'] == row['mean_abs_A'] == .25
-    for key in ('mean_A', 'mean_abs_A'):
-        assert row[key + '_bits'] == pytest.approx(row[key] / math.log(2))
-    assert set(row) == {'id','source','language','msg_index','user_turn_no', 'mean_A','mean_abs_A','mean_A_bits','mean_abs_A_bits','skip_reason'}
+    assert row['bits_per_token'] == pytest.approx(.25 / math.log(2))
+    assert set(row) == {'id','source','language','msg_index','user_turn_no','bits_per_token','skip_reason'}
     other = summarize_advantages([-2,-2,-2], [-3,-1,-2])
-    assert other['mean_A'] == 0 and other['mean_abs_A'] == pytest.approx(2/3)
+    assert other == {'bits_per_token': 0}
 
 
 def test_response_alignment_eos_and_counters():
@@ -250,7 +248,6 @@ def test_hindsight_only_uses_common_selection_schema_and_scores(tmp_path):
         base=backend.token_logprobs(prepared.base_prompt,prepared.response)
         after=backend.token_logprobs(prepared.after_prompt,prepared.response)
         assert float(row['hindsight_bits_per_token'])==pytest.approx((after-base).mean()/math.log(2))
-        assert float(row['hindsight_abs_bits_per_token'])==pytest.approx(np.abs(after-base).mean()/math.log(2))
     before=(out/'turns.csv').read_bytes()
     main([*args,'--resume'])
     assert (out/'turns.csv').read_bytes()==before

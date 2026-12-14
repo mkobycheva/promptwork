@@ -91,8 +91,7 @@ class Tee:
         self.log.flush()
 
 
-SCORE_COLUMNS = ['information_gain_bits','forward_bits_per_token','forward_abs_bits_per_token',
-                 'hindsight_bits_per_token','hindsight_abs_bits_per_token']
+SCORE_COLUMNS = ['information_gain_bits','forward_bits_per_token','hindsight_bits_per_token']
 TURN_COLUMNS = ['conversation_id','source','language','msg_index','user_turn_no','config',
                 *SCORE_COLUMNS,'forward_skip_reason','hindsight_skip_reason']
 
@@ -164,6 +163,9 @@ def report_data(folder):
                     raise ValueError('User turn numbering differs from the saved dialogue')
             group['messages']=record['turns']
             group['meta']=record.get('meta',{})
+            group['contributions']={str(i):m['labels']['contribution']
+                for i,m in enumerate(record['turns']) if m['role']=='user'
+                and 'contribution' in m.get('labels',{})}
         else:
             group['messages']=[]
             group['meta']={}

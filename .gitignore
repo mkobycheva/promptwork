@@ -10,10 +10,23 @@ __pycache__/
 /dist/
 
 # Root-local datasets, experiment outputs, and historical scripts
-/data/*
-!/data/synthetic_dialogues.jsonl
+/data/
 /results/
 /archive/
+
+# Local research material kept outside the toolkit
+/configs/combined_pilot.json
+/configs/wildfeedback_final.json
+/docs/COMBINED_PILOT.md
+/docs/FINAL_RUN.md
+/docs/METRICS_CHEATSHEET.md
+/docs/PRESENTATION_ANALYSIS_HANDOFF.md
+/examples/review_dialogues.html
+/examples/annotate_dialogues.html
+/scripts/scorer_sanity.py
+/tests/test_dialogue_viewer.py
+/tests/test_synthetic_dialogues.py
+/tests/test_annotation_html.py
 
 # Local reference material
 /measuring semantic progress.pdf
