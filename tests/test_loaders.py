@@ -23,6 +23,8 @@ def test_reader_validation_filters_and_limit(tmp_path):
     assert list(read_jsonl(path, languages=['French'])) == []
     assert list(read_jsonl(path, limit=0)) == []
     assert next(read_jsonl(path))['source'] == 'wildchat'
+    write_jsonl(path,[{**good,'source':'custom'}])
+    assert next(read_jsonl(path))['source'] == 'custom'
     for bad in [{}, {**good,'turns':[{'role':'Agent','content':'x'}]},
                 {**good,'turns':[{'role':'user','content':None}]},
                 {**good,'turns':[{'role':'user','content':'x','labels':[]}]}]:
