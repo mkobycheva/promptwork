@@ -182,7 +182,7 @@ def prepare_files(files, parameters, out_dir, force=False):
     return output, manifest, False
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description='Prepare pinned, shard-selective WildChat JSONL.')
     parser.add_argument('--repo', default='allenai/WildChat-1M')
     parser.add_argument('--revision', default=REVISION)
@@ -196,7 +196,7 @@ def main():
     parser.add_argument('--shards', default='0,7', help='Comma-separated indices, or all (default: 0,7)')
     parser.add_argument('--force', action='store_true')
     parser.add_argument('--yes', action='store_true', help='Approve selected shard download without prompting')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 0 < args.sample_fraction <= 1 or not 0 <= args.min_messages <= args.max_messages or args.max_workers < 1:
         parser.error('Require 0 < fraction <= 1, 0 <= min-messages <= max-messages, max-workers >= 1')
     try:

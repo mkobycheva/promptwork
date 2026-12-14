@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>PROMPTWORK - Dialogue Metrics</title>
+<style>
+:root{font:15px/1.5 system-ui,sans-serif;color:#1e293b;background:#f4f6fa}*{box-sizing:border-box}body{margin:0}header,main{max-width:1480px;margin:auto;padding:20px}h1,h2,h3{line-height:1.2}h1{margin:0}h2{font-size:20px}small,.muted{color:#64748b}label{display:inline-flex;gap:8px;align-items:center;margin:8px 14px 8px 0}select,input,button{font:inherit;padding:8px;border:1px solid #cbd5e1;border-radius:7px;background:white}button{cursor:pointer}button:hover{background:#eef2ff}.card{background:white;border:1px solid #e2e8f0;border-radius:12px;padding:18px;margin-bottom:16px}.notice{color:#92400e}.layout{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px}.list{max-height:75vh;overflow:auto}.list button{display:block;text-align:left;width:100%;margin-bottom:7px;overflow-wrap:anywhere}.list button.active{border-color:#4f46e5;background:#eef2ff}.chart{position:relative}canvas{display:block;width:100%;height:440px;touch-action:none;cursor:grab}.tooltip{position:absolute;background:rgba(15,23,42,.72);color:white;padding:7px 9px;border-radius:6px;max-width:240px;font-size:12px;line-height:1.4;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;backdrop-filter:blur(4px)}.tooltip:empty{display:none}.message{margin:26px 0}.message h3{font-size:12px;letter-spacing:.07em;color:#475569;margin-bottom:8px}.message .text{padding:16px 18px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;line-height:1.65}.message.user .text{background:#eef2ff;border-color:#a5b4fc}.turn-metrics{font-size:12px;margin-top:10px;max-width:720px}.manual-label{font-size:13px;font-weight:600;color:#4338ca}.initial-note{font-size:12px;color:#64748b;margin:8px 0}.partial{font-size:11px;color:#92400e;margin-left:8px}.text,pre{white-space:pre-wrap;overflow-wrap:anywhere}.text{font-size:17px}pre{font-size:12px;background:#f8fafc;padding:12px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:7px;border-bottom:1px solid #e2e8f0}th{color:#475569}.numbers{font-variant-numeric:tabular-nums}.pill{display:inline-block;padding:2px 8px;border-radius:12px;background:#f1f5f9;margin-right:6px}.stats{display:flex;gap:20px;flex-wrap:wrap}.stats strong{font-size:22px;display:block}.missing{color:#9a3412}details summary{cursor:pointer}#search{width:100%;margin-bottom:12px}@media(max-width:800px){.layout{grid-template-columns:1fr}.list{max-height:220px}canvas{height:360px}header,main{padding:12px}.card{padding:12px}}
+
+header{display:flex;align-items:center;justify-content:space-between;gap:32px}.project-summary{max-width:760px;margin:12px 0 0;color:#64748b}.stats{flex-shrink:0;gap:28px}.visualization{display:grid;grid-template-columns:minmax(280px,1.15fr) minmax(0,1fr);gap:16px;align-items:start}.visualization h2{margin-top:20px}.visualization .stats{margin-bottom:20px;gap:12px}.visualization .stats>div{min-width:136px;padding:12px 18px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc}.visualization .stats strong{font-size:28px}.visualization .stats small{font-size:14px}.visualization canvas{height:380px}.visualization .chart{max-width:640px;margin:0 auto}.turn-metrics .metric-value{font-weight:700}.turn-metrics .delta{font-weight:400}.delta.up{color:#15803d}.delta.down{color:#b91c1c}.delta.neutral{color:#64748b}@media(max-width:800px){header{align-items:flex-start;flex-direction:column;gap:18px}.visualization{grid-template-columns:1fr}}
+</style></head><body>
+<header><div><h1>PROMPTWORK - Dialogue Metrics</h1><p class="project-summary">PROMPTWORK explores users’ contributions to human–AI dialogue through information gain and changes in a language model’s assessment of earlier and final answers.</p></div></header>
+<main><div id="notices"></div>
+<section class="card visualization"><div><div id="overview" class="stats"></div><h2>Visualization</h2>
+<p>Each axis represents a dialogue metric:</p>
+<ul>
+<li><strong>IG — Information Gain:</strong> how much new information user messages introduce relative to the dialogue history.</li>
+<li><strong>Hindsight:</strong> how much a new user message changes the model’s assessment of its previous answer.</li>
+<li><strong>Forward:</strong> how much a user message changes the model’s assessment of the dialogue’s final answer.</li>
+</ul>
+<p class="muted">Drag to rotate the chart and scroll to zoom. Click a point to open its dialogue.</p>
+<label><input id="labels" type="checkbox">Show dialogue labels</label><button id="reset">Reset view</button>
+</div><div><div class="chart"><canvas id="plot" aria-label="3D dialogue metrics"></canvas><div id="tooltip" class="tooltip"></div></div></div></section>
+<h2>Metrics per each turn</h2>
+<div class="layout"><aside class="card"><input id="search" type="search" placeholder="Enter dialogue ID" aria-label="Enter dialogue ID"><div id="dialogues" class="list"></div></aside><section id="detail" class="card"></section></div></main>
+<script type="application/json" id="report-data">__REPORT_DATA__</script>
+<script>
+'use strict';
+const DATA=JSON.parse(document.getElementById('report-data').textContent);
+const $=id=>document.getElementById(id);
+const names={information_gain_bits:'Information Gain · bits',forward_bits_per_token:'Forward · mean A · bits/token',forward_abs_bits_per_token:'Forward · mean |A| · bits/token',hindsight_bits_per_token:'Hindsight · mean A · bits/token',hindsight_abs_bits_per_token:'Hindsight · mean |A| · bits/token'};
+const fmt=value=>value===null||value===undefined?'—':Number(value).toLocaleString('en-US',{maximumFractionDigits:6});
+const text=(parent,tag,value,className='')=>{const el=document.createElement(tag);el.textContent=value;el.className=className;parent.appendChild(el);return el;};
+const state={groups:[],active:null,yaw:Math.PI-.65,pitch:-.4,zoom:1,points:[],drag:null,moved:false};
+const contexts=new Set(DATA.runs.flatMap(r=>r.dialogues.map(g=>r.name+' / '+g.config)));
+state.groups=DATA.runs.flatMap(r=>r.dialogues.map(g=>({...g,context:r.name+' / '+g.config})));
+const dialogueName=g=>g.id+(contexts.size>1?' · '+g.context:'');
+function totalsTable(parent,g){
+ const table=document.createElement('table');parent.appendChild(table);const head=document.createElement('tr');table.appendChild(head);['Metric','Total'].forEach(v=>text(head,'th',v));
+ DATA.columns.forEach(k=>{const row=document.createElement('tr');table.appendChild(row);const v=g.totals[k];text(row,'td',names[k]);const cell=text(row,'td',fmt(v.sum),'numbers');if(v.sum!==null&&v.n<v.expected)text(cell,'span','partial','partial');});
+}
+function showDialogue(g){
+ state.active=g;const pane=$('detail');pane.replaceChildren();
+ if(!g){text(pane,'p','No dialogue scores are available.');draw();return;}
+ text(pane,'h2',dialogueName(g));text(pane,'p',`${g.language} · ${g.source}`,'muted');
+ text(pane,'h3','Summary');totalsTable(pane,g);
+ const scores=new Map(g.rows.map(r=>[r.msg_index,r]));
+ const previous={};
+ const messages=g.messages.length?g.messages:g.rows.map(r=>({role:'user',content:null,msg_index:r.msg_index}));
+ messages.forEach((m,index)=>{
+  const at=m.msg_index===undefined?index:m.msg_index;const row=scores.get(at);
+  const box=document.createElement('article');box.className='message '+m.role;pane.appendChild(box);
+  text(box,'h3',m.role==='user'?'USER':'ASSISTANT');
+  text(box,'div',m.content===null?'Message text is unavailable: the saved input was not found.':m.content,'text');
+  if(m.role==='user'){
+   if(g.contributions){const contribution=g.contributions[String(at)];text(box,'p','Manual contribution: '+(contribution===true?'Yes':contribution===false?'No':'Not annotated'),'manual-label');}
+   if(row){const table=document.createElement('table');table.className='turn-metrics';box.appendChild(table);
+    const head=document.createElement('tr');table.appendChild(head);['Metric','Value','Δ'].forEach(v=>text(head,'th',v));
+    DATA.columns.forEach(k=>{const tr=document.createElement('tr');table.appendChild(tr);text(tr,'td',names[k]);const value=row[k];text(tr,'td',fmt(value),'numbers metric-value');
+     const available=value!==null&&value!==undefined;const delta=available&&previous[k]!==undefined?value-previous[k]:null;
+     const cell=text(tr,'td',delta===null?'—':(delta>0?'+':'')+fmt(delta),'numbers delta '+(delta>0?'up':delta<0?'down':'neutral'));
+     cell.title='Change from the previous available user-turn value';if(available)previous[k]=value;
+    });
+    if(row.user_turn_no===1)text(box,'p','Forward and Hindsight are not calculated for the initial turns','initial-note');
+    else for(const axis of ['forward','hindsight']){const reason=row[axis+'_skip_reason'];if(reason)text(box,'p',axis[0].toUpperCase()+axis.slice(1)+': '+(skipReasons[reason]||reason),'initial-note');}
+   }else text(box,'p','No scores are available for this message.','missing');
+  }
+  if(m.labels){const d=document.createElement('details');box.appendChild(d);text(d,'summary','Source labels');text(d,'pre',JSON.stringify(m.labels,null,2));}
+ });
+ renderList();draw();
+}
+function renderList(){
+ const list=$('dialogues');list.replaceChildren();const q=$('search').value.toLowerCase();
+ state.groups.forEach(g=>{const label=dialogueName(g);
+  if(!(label+' '+g.id).toLowerCase().includes(q))return;
+  const b=text(list,'button',label,g===state.active?'active':'');b.title=g.id;b.onclick=()=>showDialogue(g);
+ });
+}
+const skipReasons={initial_user_turn:'Initial user turn.',not_selected:'Dialogue not selected for model scoring.',no_reference:'No final assistant answer is available.',invalid_history:'No valid alternating history is available.',empty_response:'The answer is empty.',empty_prompt:'The prompt is empty.',prompt_limit:'Prompt exceeds the token limit.',response_limit:'Response exceeds the token limit.',model_context_limit:'Input exceeds the model context limit.'};
+function update(){
+ const unique=new Map(state.groups.map(g=>[g.id,g]));
+ const n=[...unique.values()].reduce((n,g)=>n+g.rows.length,0);
+ $('overview').replaceChildren();for(const [label,value] of [['Dialogues',unique.size],['User turns',n]]){const card=document.createElement('div');$('overview').appendChild(card);text(card,'strong',String(value));text(card,'small',label);}
+ $('notices').replaceChildren();DATA.runs.forEach(r=>{r.notices.forEach(v=>text($('notices'),'p',v,'notice'));if(r.status==='failed')text($('notices'),'p','Scoring failed.','notice');});
+ showDialogue(state.active||state.groups[0]||null);
+}
+function draw(){
+ const canvas=$('plot'),ctx=canvas.getContext('2d'),w=canvas.clientWidth||800,h=canvas.clientHeight||440,ratio=window.devicePixelRatio||1;
+ canvas.width=w*ratio;canvas.height=h*ratio;ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
+ const axes=['information_gain_bits','forward_abs_bits_per_token','hindsight_abs_bits_per_token'];
+ const groups=state.groups.filter(g=>axes.every(k=>g.totals[k].sum!==null));
+ state.points=[];if(!groups.length){ctx.fillStyle='#64748b';ctx.fillText('Three coordinates are unavailable. See the dialogue scores below.',20,40);return;}
+ const maxima=axes.map(k=>Math.max(0,...groups.map(g=>g.totals[k].sum)));
+ const scales=maxima.map(v=>{if(v===0)return 1;const unit=10**Math.floor(Math.log10(v));return Math.ceil(v/unit)*unit;});
+ const norm=(value,i)=>2*value/scales[i]-1;
+ state.axisScales=scales;
+ function project(p){const x=p[0]*Math.cos(state.yaw)+p[2]*Math.sin(state.yaw),z=-p[0]*Math.sin(state.yaw)+p[2]*Math.cos(state.yaw),y=p[1]*Math.cos(state.pitch)-z*Math.sin(state.pitch),depth=p[1]*Math.sin(state.pitch)+z*Math.cos(state.pitch),scale=Math.min(w,h)*.29*state.zoom/(1+depth*.18);return [w*.5+x*scale,h*.5-y*scale,depth];}
+ function line(a,b,color){a=project(a);b=project(b);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.strokeStyle=color;ctx.stroke();}
+ const origin=[-1,-1,-1];state.origin=project(origin);
+ ctx.font='11px system-ui';ctx.fillStyle='#475569';ctx.fillText('0',state.origin[0]-12,state.origin[1]+15);
+ [[1,-1,-1],[-1,1,-1],[-1,-1,1]].forEach((end,i)=>{
+  line(origin,end,'#64748b');
+  for(let tick=1;tick<=4;tick++){
+   const at=[...origin];at[i]=-1+tick/2;const p=project(at);
+   ctx.beginPath();ctx.moveTo(p[0]-3,p[1]-3);ctx.lineTo(p[0]+3,p[1]+3);ctx.strokeStyle='#64748b';ctx.stroke();
+   ctx.fillStyle='#64748b';ctx.font='11px system-ui';ctx.fillText(fmt(scales[i]*tick/4),p[0]+5,p[1]+13);
+  }
+  const p=project(end);ctx.fillStyle='#334155';ctx.font='bold 12px system-ui';ctx.fillText(['IG (bits)','Forward (absolute)','Hindsight (absolute)'][i],p[0]+8,p[1]-12);
+ });
+ const points=groups.map(g=>{const values=axes.map(k=>g.totals[k].sum),p=project(values.map(norm));return {g,values,x:p[0],y:p[1],depth:p[2],partial:axes.some(k=>g.totals[k].n<g.totals[k].expected)};}).sort((a,b)=>b.depth-a.depth);
+ points.forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,p.g===state.active?7:5,0,Math.PI*2);ctx.fillStyle=p.g===state.active?'#e76f32':'#4f46e5';ctx.strokeStyle=ctx.fillStyle;if(!p.partial)ctx.fill();ctx.stroke();if($('labels').checked){ctx.fillStyle=p.g===state.active?'#9a3412':'#475569';ctx.font=(p.g===state.active?'bold ':'')+'10px system-ui';ctx.fillText(dialogueName(p.g),p.x+8,p.y-6);}});state.points=points;
+}
+const canvas=$('plot');
+function nearest(event){const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;return state.points.map(p=>[Math.hypot(p.x-x,p.y-y),p]).sort((a,b)=>a[0]-b[0]).find(v=>v[0]<12)?.[1];}
+canvas.onpointerdown=e=>{state.drag=[e.clientX,e.clientY];state.moved=false;canvas.setPointerCapture(e.pointerId);};
+canvas.onpointermove=e=>{if(state.drag){const dx=e.clientX-state.drag[0],dy=e.clientY-state.drag[1];if(Math.abs(dx)+Math.abs(dy)>2)state.moved=true;state.yaw+=dx*.01;state.pitch=Math.max(-1.4,Math.min(1.4,state.pitch+dy*.01));state.drag=[e.clientX,e.clientY];draw();}const p=nearest(e);$('tooltip').textContent=p?`Dialogue ID: ${dialogueName(p.g)}\nIG = ${fmt(p.values[0])}\nHindsight = ${fmt(p.values[2])}\nForward = ${fmt(p.values[1])}`:'';if(p){const rect=canvas.getBoundingClientRect();$('tooltip').style.left=Math.max(0,Math.min(canvas.clientWidth-240,e.clientX-rect.left+12))+'px';$('tooltip').style.top=Math.max(0,e.clientY-rect.top+12)+'px';}};
+canvas.onpointerup=e=>{if(!state.moved){const p=nearest(e);if(p){showDialogue(p.g);$('detail').scrollIntoView({behavior:'smooth',block:'start'});}}state.drag=null;};canvas.onpointercancel=()=>state.drag=null;
+canvas.addEventListener('wheel',e=>{e.preventDefault();state.zoom=Math.max(.35,Math.min(4,state.zoom*Math.exp(-e.deltaY*.001)));draw();},{passive:false});
+canvas.onpointerleave=()=>{$('tooltip').textContent='';};$('reset').onclick=()=>{state.yaw=Math.PI-.65;state.pitch=-.4;state.zoom=1;draw();};$('search').oninput=renderList;$('labels').onchange=draw;window.addEventListener('resize',draw);update();
+</script></body></html>

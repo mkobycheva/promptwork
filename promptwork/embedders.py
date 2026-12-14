@@ -49,5 +49,30 @@ class SentenceTransformerEmbedder:                                          #rea
         if not texts:                                                       #for empty string - zero matrix w right dims
             return np.empty((0, self.model.get_sentence_embedding_dimension()), dtype=np.float64)
         return np.asarray(self.model.encode(texts, batch_size=self.batch_size,  #model.encode - model run
-                          convert_to_numpy=True, normalize_embeddings=False,    #to_numpy - storing results, do not normalize
+                          convert_to_numpy=True, normalize_embeddings=True,     #NumPy output with L2-normalized vectors
                           show_progress_bar=False), dtype=np.float64)           #no progress bar logs
+
+class AuditedEmbedder:
+    """Observe actual output norms and untruncated tokenizer lengths."""
+    def __init__(self, base, max_seq_length):
+        self.base = base
+        self.max_seq_length = max_seq_length
+        self.norms = []
+        self.text_count = self.over_limit = 0
+
+    def embed(self, texts):
+        if hasattr(self.base, 'model'):
+            tokens = self.base.model.tokenizer(texts, truncation=False, add_special_tokens=True)['input_ids']
+            self.over_limit += sum(len(ids) > self.max_seq_length for ids in tokens)
+        vectors = self.base.embed(texts)
+        self.norms.extend(np.linalg.norm(vectors, axis=1).tolist())
+        self.text_count += len(texts)
+        return vectors
+
+    def stats(self):
+        return {'count': self.text_count, 'min': min(self.norms) if self.norms else None,
+                'mean': float(np.mean(self.norms)) if self.norms else None,
+                'max': max(self.norms) if self.norms else None,
+                'texts_over_token_limit': self.over_limit,
+                'length_measure': 'untruncated adapter-tokenizer length, with special tokens'}
+

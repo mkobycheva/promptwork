@@ -1,0 +1,290 @@
+"""Offline fake-backend tests; no pretrained model is constructed or downloaded."""
+import csv
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+from promptwork.hindsight import extract_interactions
+from promptwork.token_scoring import summarize_advantages
+from promptwork.hindsight import HINDSIGHT_TEMPLATE, prepare, score_interactions, hindsight_messages
+from promptwork.token_scoring import (FakeBackend, FakeTokenizer, prompt_ids, response_ids,
+                                      batched_logprobs, preflight, SkipScoring)
+from promptwork import pipeline, reporting
+from promptwork.__main__ import main
+from promptwork.reporting import TURN_COLUMNS
+from promptwork.loaders.selection import select_dialogues
+
+
+def conversation(identifier='c0', contents=None):
+    contents = contents or ['u0', 'AZB', 'signal', 'a1', 'u2', 'a2']
+    return {'id': identifier, 'source': 'fixture', 'language': 'English',
+            'turns': [{'role': 'user' if i % 2 == 0 else 'assistant', 'content': text}
+                      for i, text in enumerate(contents)]}
+
+
+def test_alignment_and_last_assistant_skip():
+    rows = extract_interactions([conversation()])
+    assert [(r.msg_index, r.user_turn_no) for r in rows] == [(2, 2), (4, 3)]
+    assert all(r.id == 'c0' and r.source == 'fixture' and r.language == 'English' for r in rows)
+    assert len(rows[0].history) == 1 and len(rows[1].history) == 3
+
+
+def test_original_empty_users_still_count():
+    row = conversation()
+    row['turns'].insert(0, {'role': 'user', 'content': '  '})
+    pairs = extract_interactions([row])
+    assert [(p.msg_index, p.user_turn_no) for p in pairs] == [(3, 3), (5, 4)]
+    assert all(m['content'].strip() for p in pairs for m in p.history)
+
+
+@pytest.mark.parametrize('contents', [['u0', '  ', 'o0', 'a1'], ['', 'a0', 'o0', 'a1']])
+def test_empty_response_or_history_skipped(contents):
+    assert extract_interactions([conversation(contents=contents)]) == []
+
+
+def test_k_and_leading_assistants():
+    row = conversation(contents=['u0', 'a0', 'u1', 'a1', 'u2', 'a2', 'o2', 'a3'])
+    pair = extract_interactions([row], k_messages=4)[-1]
+    assert len(pair.history) == 3
+    assert [m['role'] for m in pair.history] == ['user', 'assistant', 'user']
+    assert pair.history[0] == row['turns'][2]
+    assert len(extract_interactions([row], 1)[-1].history) == 1
+    with pytest.raises(ValueError):
+        extract_interactions([row], 0)
+
+
+def test_invalid_internal_roles_skipped_not_repaired():
+    row = conversation(contents=['u0', 'u1', 'a0', 'o0'])
+    row['turns'][1]['role'] = 'user'
+    row['turns'][2]['role'] = 'assistant'
+    row['turns'][3]['role'] = 'user'
+    assert extract_interactions([row]) == []
+
+
+def test_empty_followup_is_not_silently_removed():
+    pair = extract_interactions([conversation(contents=['u0', 'a0', '', 'a1'])])[0]
+    assert pair.msg_index == 2
+
+
+def test_identity_without_hindsight_block():
+    backend = FakeBackend()
+    pair = extract_interactions([conversation()])[0]
+    p = prompt_ids(backend.tokenizer, pair.history)
+    r = response_ids(backend.tokenizer, pair.response)
+    a = backend.token_logprobs(p, r)
+    b = backend.token_logprobs(p.copy(), r.copy())
+    assert np.array_equal(b - a, np.zeros(len(r)))
+    metrics = summarize_advantages(a, b)
+    assert metrics['mean_A'] == metrics['mean_abs_A'] == 0
+
+
+def test_fake_position_sign_and_two_means():
+    pair = extract_interactions([conversation()])[:1]
+    backend = FakeBackend()
+    prepared = prepare(pair[0], backend.tokenizer)
+    base = backend.token_logprobs(prepared.base_prompt, prepared.response)
+    hind = backend.token_logprobs(prepared.after_prompt, prepared.response)
+    assert np.array_equal(hind - base, [0,1,0,0])  # EOS included.
+    row = score_interactions(pair, backend)[0]
+    assert row['mean_A'] == row['mean_abs_A'] == .25
+    for key in ('mean_A', 'mean_abs_A'):
+        assert row[key + '_bits'] == pytest.approx(row[key] / math.log(2))
+    assert set(row) == {'id','source','language','msg_index','user_turn_no', 'mean_A','mean_abs_A','mean_A_bits','mean_abs_A_bits','skip_reason'}
+    other = summarize_advantages([-2,-2,-2], [-3,-1,-2])
+    assert other['mean_A'] == 0 and other['mean_abs_A'] == pytest.approx(2/3)
+
+
+def test_response_alignment_eos_and_counters():
+    backend = FakeBackend()
+    pair = extract_interactions([conversation(contents=['u0', 'AZB  \n', 'signal', 'a1'])])[0]
+    full = prepare(pair, backend.tokenizer)
+    assert full.response == backend.tokenizer('AZB' + backend.tokenizer.eos_token)['input_ids']
+    assert full.response[-1] == backend.tokenizer.eos_token_id
+    no_eos = prepare(pair, backend.tokenizer, append_eos=False)
+    assert no_eos.response == full.response[:-1]
+    with pytest.raises(SkipScoring, match='response_limit'):
+        prepare(pair, backend.tokenizer, max_prompt_tokens=12, max_response_tokens=2)
+    assert score_interactions([pair], backend, max_response_tokens=2)[0]['skip_reason']=='response_limit'
+
+
+def test_chat_template_fallback_and_flags():
+    class OldTokenizer(FakeTokenizer):
+        def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=True):
+            assert not tokenize and add_generation_prompt
+            return super().apply_chat_template(messages, tokenize, add_generation_prompt)
+    pair = extract_interactions([conversation()])[0]
+    assert prepare(pair, OldTokenizer()).response == prepare(pair, FakeTokenizer()).response
+    tok = FakeTokenizer()
+    full = prompt_ids(tok, hindsight_messages(pair.history, pair.followup))
+    assert full == prepare(pair, tok).after_prompt
+    with pytest.raises(SkipScoring, match='prompt_limit'):
+        prepare(pair, tok, max_prompt_tokens=20)
+
+
+def test_batch_equals_single_sort_restores_order():
+    backend = FakeBackend()
+    interactions = extract_interactions([conversation('a'), conversation('b', ['u0'*20, 'Z', 'o0', 'a1'])])
+    rows = score_interactions(interactions, backend, batch_size=4)
+    single = score_interactions(interactions, backend, batch_size=1)
+    assert rows == single
+    assert preflight(backend)['max_abs_difference'] == 0
+    class SingleOnly:
+        token_logprobs = backend.token_logprobs
+    assert all(np.array_equal(a, b) for a,b in zip(
+        batched_logprobs(backend, [[3,4,5],[3]], [[7],[7,8]], 2),
+        batched_logprobs(SingleOnly(), [[3,4,5],[3]], [[7],[7,8]], 2)))
+
+
+def input_file(path):
+    rows = [conversation(f'c{i:02}') for i in range(12)]
+    path.write_text(''.join(json.dumps({'conversation_hash': r['id'], 'language': r['language'],
+                                       'source': r['source'], 'turns': r['turns']}) + '\n' for r in rows))
+    return path
+
+
+def test_no_torch_import_on_package_import():
+    code = 'import sys; import promptwork.hindsight; assert "torch" not in sys.modules; assert "transformers" not in sys.modules'
+    result = subprocess.run([sys.executable,'-c',code], env={**os.environ,'HF_HUB_OFFLINE':'1'},
+                            capture_output=True, timeout=30)
+    assert result.returncode == 0
+
+
+@pytest.mark.parametrize('base,other', [([],[]), ([-2],[-2,-1]), ([-2],[float('nan')]), ([float('inf')],[-1])])
+def test_invalid_metric_inputs(base, other):
+    with pytest.raises(ValueError):
+        summarize_advantages(base, other)
+
+
+def test_cached_tokenizer_response_alignment():
+    # No Hub lookup or model load. Optional test only when local files/dependency exist.
+    cache = Path.home()/'.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775'
+    if not cache.is_dir() or importlib.util.find_spec('transformers') is None:
+        pytest.skip('Pinned local tokenizer or optional transformers dependency unavailable')
+    from transformers import AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(str(cache),local_files_only=True)
+    pair = extract_interactions([conversation()])[0]
+    p = prepare(pair,tok)
+    expected = response_ids(tok,pair.response)
+    assert p.response == expected and p.response[-1] == tok.eos_token_id
+
+
+def test_summary_displays_failed_preflight(tmp_path):
+    out=tmp_path/'main_wildchat';out.mkdir()
+    (out/'run_manifest.json').write_text(json.dumps({'status':'failed',
+        'preflight':{'passed':False,'max_abs_difference':.5},'wall_seconds':1}))
+    reporting.summarize(tmp_path)
+    text=(tmp_path/'report.html').read_text()
+    import re
+    payload=json.loads(re.search(r'id="report-data">(.*?)</script>',text,re.S).group(1))
+    assert payload['runs'][0]['preflight']=={'passed':False,'max_abs_difference':.5}
+
+
+def test_only_actual_followup_passes_are_scored_and_output_is_deterministic():
+    class Counted(FakeBackend):
+        calls = 0
+        def token_logprobs(self, prompt_ids, response_ids):
+            self.calls += 1
+            return super().token_logprobs(prompt_ids, response_ids)
+    pairs = extract_interactions([conversation()])
+    backend = Counted()
+    rows = score_interactions(pairs, backend)
+    assert backend.calls == 2 * len(pairs)
+    assert rows == score_interactions(pairs, backend)
+    assert score_interactions([], backend) == []
+    import promptwork.hindsight as hs
+    assert not hasattr(hs, 'null_partners')
+    with pytest.raises(TypeError):
+        score_interactions(pairs, backend, null_control=True)
+
+
+@pytest.mark.parametrize('flag',['--null-control','--dump-advantages','--tau'])
+def test_removed_flags_are_rejected_without_creating_run_directory(tmp_path,flag):
+    out = tmp_path/'run'
+    with pytest.raises(SystemExit):
+        main(['score','--axes','hindsight','--toy','--run-dir',str(out),flag])
+    assert not out.exists()
+
+
+@pytest.mark.parametrize('x,y,expected', [([1,2,3,4],[4,1,3,2],-.4),
+                                         ([1,1,2],[1,2,3],math.sqrt(3)/2)])
+def test_shared_numpy_spearman_hand_computed(x,y,expected):
+    correlation = reporting.rank_correlation
+    assert correlation(x,y) == pytest.approx(expected)
+    assert correlation([1,1],[1,2]) is None
+    assert correlation([1],[2]) is None
+    assert correlation([],[]) is None
+
+
+def test_hindsight_only_uses_common_selection_schema_and_scores(tmp_path):
+    source=input_file(tmp_path/'input.jsonl');out=tmp_path/'run'
+    args=['score','--axes','hindsight','--toy','--input',str(source),'--language','English',
+          '--limit','5','--select','all','--seed','42','--preflight','--run-dir',str(out)]
+    main(args)
+    with (out/'turns.csv').open() as stream:
+        reader=csv.DictReader(stream);rows=list(reader)
+        assert reader.fieldnames==TURN_COLUMNS
+    assert len(rows)==15 and all(not r['information_gain_bits'] and not r['forward_bits_per_token'] for r in rows)
+    assert not (out/'hindsight_interactions.csv').exists()
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['axes']==['hindsight']
+    assert manifest['token_policy']['hindsight_template']==HINDSIGHT_TEMPLATE
+    assert manifest['token_policy']['append_eos'] is True
+    assert manifest['preflight']['passed'] and manifest['preflight']['max_abs_difference']==0
+    chosen,_=select_dialogues(source,'English',5,1,42,4,20);chosen=list(chosen)
+    expected=''.join(f"{c['id']}\t{c['language']}\n" for c in chosen)
+    assert (out/'selected_hashes.txt').read_text()==expected
+    items={(i.id,i.msg_index):i for i in extract_interactions(chosen)}
+    backend=FakeBackend()
+    for row in rows:
+        if row['user_turn_no']=='1':
+            assert row['hindsight_bits_per_token']=='' and row['hindsight_skip_reason']=='initial_user_turn'
+            continue
+        item=items[row['conversation_id'],int(row['msg_index'])]
+        prepared=prepare(item,backend.tokenizer)
+        base=backend.token_logprobs(prepared.base_prompt,prepared.response)
+        after=backend.token_logprobs(prepared.after_prompt,prepared.response)
+        assert float(row['hindsight_bits_per_token'])==pytest.approx((after-base).mean()/math.log(2))
+        assert float(row['hindsight_abs_bits_per_token'])==pytest.approx(np.abs(after-base).mean()/math.log(2))
+    before=(out/'turns.csv').read_bytes()
+    main([*args,'--resume'])
+    assert (out/'turns.csv').read_bytes()==before
+    with pytest.raises(FileExistsError):main(args)
+    main(['summarize',str(out)])
+    text=(out/'report.html').read_text()
+    assert 'hindsight_bits_per_token' in text and 'AZB' in text
+    assert 'signal' in text  # Dialogue text is intentionally present in the private HTML report.
+
+
+@pytest.mark.parametrize('raises',[False,True])
+def test_hindsight_preflight_failure_is_recorded_in_common_manifest(monkeypatch,tmp_path,raises):
+    class BadBatch(FakeBackend):
+        def batch_token_logprobs(self,prompts,responses):
+            if raises:raise ValueError('Synthetic backend failure')
+            return [a+(.5 if len(prompts)>1 else 0) for a in super().batch_token_logprobs(prompts,responses)]
+    monkeypatch.setattr(pipeline,'FakeBackend',BadBatch)
+    out=tmp_path/'run'
+    with pytest.raises(RuntimeError,match='preflight'):
+        main(['score','--axes','hindsight','--toy','--preflight','--run-dir',str(out)])
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['status']=='failed' and manifest['preflight_requested']
+    assert manifest['preflight']['passed'] is False
+    assert manifest['preflight']['max_abs_difference']==(None if raises else .5)
+    assert not (out/'turns.csv').exists()
+
+
+def test_requested_preflight_records_backend_setup_failure(monkeypatch,tmp_path):
+    def unavailable():raise ValueError('Synthetic setup failure')
+    monkeypatch.setattr(pipeline,'FakeBackend',unavailable)
+    out=tmp_path/'run'
+    with pytest.raises(ValueError):
+        main(['score','--axes','hindsight','--toy','--preflight','--run-dir',str(out)])
+    manifest=json.loads((out/'run_manifest.json').read_text())
+    assert manifest['preflight']=={'passed':False,'max_abs_difference':None,
+                                  'rtol':1e-4,'atol':1e-4,'error_type':'ValueError'}
+    assert manifest['status']=='failed'
