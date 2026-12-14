@@ -3,13 +3,13 @@
 Simulated dialogues: **Qwen2.5-72B** (4-bit) plays the user from a hidden task card and
 **OLMo-2-32B-Instruct** answers as a plain chatbot. The code measures what happened: whether
 the first answer was right, whether each correction fixed it, and which facts the user gave
-in which turn. Output is the team JSONL format (Mariia's loader reads it), plus a review file
+in which turn. Output is the team JSONL format (the toolkit's loader reads it), plus a review file
 and an RDF knowledge graph.
 
 ## What is in the folder
 ```
 synthetic/   generate.py simulate.py worlds.py instructions.py to_rdf.py viewer.html
-data/        wildfeedback_selected.jsonl   (Mariia's 50 real dialogues: tone + real follow-up examples)
+data/        wildfeedback_selected.jsonl   (the 50 selected real dialogues: tone + real follow-up examples)
 cluster/     config.env  setup_env.sh  serve.sh  run.sh  job.sbatch  smoke_test.sh
 ```
 The Python scripts only need the standard library. vLLM is needed to serve the models on the GPUs,

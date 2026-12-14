@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# WildFeedback final run (docs/FINAL_RUN.md) on JUPITER: Qwen2.5-14B, axes information-gain, forward, hindsight.
+# WildFeedback final run (docs/FINAL_RUN.md): Qwen2.5-14B, axes information-gain, forward, hindsight.
 # Submit from the repository root:  sbatch cluster/wildfeedback_final.sbatch
 #SBATCH --job-name=wf-qwen14b-final
-#SBATCH --account=e-dev-2026d09-075
-#SBATCH --partition=booster
+#SBATCH --account=your_project
+#SBATCH --partition=gpu
 #SBATCH --gres=gpu:4
 #SBATCH --time=02:00:00
 #SBATCH --output=logs/wf_final_%j.out
@@ -14,7 +14,7 @@ mkdir -p logs results
 # Python env with CUDA PyTorch for ARM (the one built for the synthetic runs) and the model cache in scratch
 VENV="${VENV:-$HOME/promptwork/.venv}"
 source "$VENV/bin/activate"
-export HF_HOME="${HF_HOME:-/e/scratch/e-dev-2026d09-075/kravchuk1/hf_cache}"
+export HF_HOME="${HF_HOME:-$HOME/hf_cache}"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1      # compute nodes have no internet: models must be downloaded first
 export CUDA_VISIBLE_DEVICES=0                        # one GH200 (96 GB) is enough for the 14B model
 
